@@ -9,7 +9,9 @@ description: >-
   (SQLAlchemy on PostgreSQL/SQLite). Use when the
   user wants to optimize or speed up a slow query or endpoint, fix N+1 queries, add missing
   indexes, reduce latency, profile a route, count queries, or benchmark before/after
-  performance. Triggers: "optimize this query/route", "it's slow", "make it faster", "N+1",
+  performance, or wants AI-generated backend/database code reviewed for the common mistakes
+  (N+1, missing indexes, SQL injection, races, unsafe migrations, missing timeouts). Triggers:
+  "optimize this query/route", "it's slow", "make it faster", "N+1", "review this backend code",
   "missing index", "count the queries", "compare speed before and after", "how many times
   faster", "% improvement", "endpoint latency".
 ---
@@ -33,6 +35,42 @@ Never claim an optimization without a number. The flow is non-negotiable:
 Safety: benchmark read-only endpoints; never run write operations against production from a
 workstation. Add indexes/schema changes only through the project's migration tool, never ad-hoc on prod.
 If the project has its own rules (how to run, how to verify, what not to touch), follow those first.
+
+## Use whatever the environment has
+
+Never block on tooling. Pick the strongest option available and say which one you used:
+
+- **Database:** an existing local/dev database or a sanitized copy > a container (Docker or Podman)
+  > SQLite with the same schema. Any SQLAlchemy URL works for counting and EXPLAIN. If there is no
+  database at all, do the static sweep and say that measurements are still pending.
+- **Counting queries:** `dbro-querycount` / `scripts/querycount.py` for SQLAlchemy; otherwise the
+  stack's own hook from `references/query-counting.md` (Django `assertNumQueries`, Rails/Bullet,
+  Prisma query events, TypeORM/Sequelize/Knex logging), or the DB log (`log_statement`,
+  `pg_stat_statements`).
+- **Timing:** `dbro-bench` (stdlib only) > `hey`/`wrk`/`ab` > `time curl ...` repeated with the
+  median. Same n, warmup and target on both sides.
+- **No Python at all:** the method still applies. Use the per-stack snippets in the references and
+  record the numbers in the same log format.
+
+What never changes: no number without a measurement, one change per comparison, and the same
+output before and after.
+
+## Step 0 — Sweep for the 100 common mistakes
+
+Before or alongside the hotspot hunt, especially on AI-written code:
+
+```bash
+dbro-scan <paths>          # Python: flags Q01 N+1 calls in loops, Q08 commit in loop, S01 SQL
+                           # injection, C03 blocking in async, C05 no timeout, D01 float money,
+                           # D02 naive datetime, E01 swallowed exceptions, M02/M03 risky migrations…
+dbro-scan --list-rules
+```
+
+Then read the relevant sections of `references/ai-backend-mistakes.md` (Q queries, X indexes,
+T transactions, M migrations, C connections/async, R routes, S security, D data correctness,
+E errors, A AI habits). Every row has **Detect / Fix / Prove**. The scan only points at lines;
+lazy-loaded N+1 is invisible to it, so count queries too. Report findings by ID (e.g. "Q01 in
+`orders.py:42`"), fix the ones that matter, and prove each fix like any other change.
 
 ## Step 1 — Identify & prove
 
@@ -100,8 +138,12 @@ record the query-count drop — it's the cleanest before/after when wall-time is
   `--insecure` (TLS), `--metric`.
 - `scripts/querycount.py` — deterministic query counter + N+1 guard (SQLAlchemy; self-test runnable).
 - `scripts/explain_query.py` — `EXPLAIN [ANALYZE]` for a query, dialect-aware (PG/MySQL/SQLite).
+- `scripts/scan.py` (`dbro-scan`) — static sweep of Python code for catalog rules (stdlib `ast`,
+  no dependencies). `--format json`, `--fail-on`, `--select/--ignore`, `# dbro: ignore[ID]`.
 
 ## References
 - `references/db-optimization.md` — DB antipatterns & fixes, multi-ORM.
 - `references/route-optimization.md` — endpoint/route-level optimizations, multi-framework.
 - `references/query-counting.md` — deterministic N+1 detection per stack + CI regression guard.
+- `references/ai-backend-mistakes.md` — 100 backend/database mistakes AI assistants ship, each
+  with Detect / Fix / Prove, cited evidence, and the `dbro-scan` rule where one exists.

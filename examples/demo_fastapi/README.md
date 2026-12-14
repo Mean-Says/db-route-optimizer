@@ -1,10 +1,11 @@
 # Demo: FastAPI + SQLAlchemy 2.x
 
-Reproducible before/after measurements for three scenarios (one change each):
+Reproducible before/after measurements for four scenarios (one change each):
 
 1. **N+1** — lazy `User.posts` → `selectinload`
-2. **Missing index** — filter/order on `products(category, name)` → verified index
-3. **Batch insert** — commit-per-row → single-transaction bulk insert
+2. **One screen, three N+1** — lazy author, comments and tags → `joinedload` + `selectinload` ×2 (221 → 3 queries)
+3. **Missing index** — filter/order on `products(category, name)` → verified index
+4. **Batch insert** — commit-per-row → single-transaction bulk insert
 
 ## Environment
 
@@ -19,30 +20,27 @@ Declared seed cardinalities (see `seed.py`):
 | posts | 1000 (5 per user) |
 | products | 5000 |
 | categories | 20 |
+| comments | 3000 (3 per post) |
+| tags | 10 (2 per post, 2000 links) |
 
 Seed duration: measured on each run (`seed_seconds` in the JSON). On the cloud agent that
 first produced `runs/sqlite/latest.json`, `seed_seconds ≈ 0.16–0.17` (Linux x86_64, Python 3.12).
 
-## Quick start (SQLite, no Docker)
+## Run it (no Docker required)
 
-```bash
-cd examples/demo_fastapi
-make reproduce-sqlite
-```
+Pick whatever you have. None of these need `make`. The Makefile targets are shortcuts.
 
-## Full reproduce (Postgres 16 via Docker + SQLite)
+| You have | Run |
+|---|---|
+| Just Python | `python reproduce.py --backend sqlite` (or `make reproduce-sqlite`) |
+| A Postgres anywhere (local install, Postgres.app, a server, a managed DB) | `python reproduce.py --backend postgres --database-url postgresql://user:pass@host:5432/db` (or `make reproduce-postgres-url PG_URL=...`) |
+| Docker or Podman | `make reproduce` (Docker) or `make reproduce CONTAINER=podman` |
 
-```bash
-make reproduce
-```
+Install first: `pip install -e '../..[dev]'` (or `make install`). Use a throwaway database: the seed
+**deletes and recreates** the demo tables.
 
-Requires Docker. Postgres URL default: `postgresql://dbro:dbro@127.0.0.1:5432/dbro`.
-
-**Status:** `make reproduce-sqlite` is measured and logged in this tree. Full `make reproduce`
-(Postgres + SQLite) was **not** run in the environment that opened the Phase 0 PR — that VM
-had no Docker. CI still runs explain against a `postgres:16` service. To fill Postgres rows in
-`optimization_log.md` / `runs/postgres/`, run `make reproduce` on a machine with Docker and
-commit the new log JSON (do not invent numbers).
+**Status:** measured on Postgres 16 and SQLite, two runs each, on macOS arm64. See
+`optimization_log.md` (notes at the bottom) and `runs/<backend>/latest.json`.
 
 ## Outputs
 

@@ -39,6 +39,7 @@ dev = [
 dbro-bench = "db_route_optimizer.bench:main"
 dbro-querycount = "db_route_optimizer.querycount:main"
 dbro-explain = "db_route_optimizer.explain_query:main"
+dbro-scan = "db_route_optimizer.scan:main"
 
 [project.urls]
 Homepage = "https://github.com/Mean-Says/db-route-optimizer"

@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `references/ai-backend-mistakes.md`: 100 backend/database mistakes AI assistants ship, in 10
+  groups, each with Detect / Fix / Prove, plus cited evidence (Pearce et al. 2022, Perry et al.
+  2023, Spracklen et al. 2025, CodeRabbit 2025). No invented frequency ranking.
+- `dbro-scan` (`db_route_optimizer/scan.py`, `scripts/scan.py`): stdlib-only static sweep of
+  Python code for 13 catalog rules (Q01, Q03, Q08, S01, S03, C03, C05, D01, D02, E01, M02, M03,
+  A01), text/JSON output, `--fail-on`, `--select/--ignore`, inline `# dbro: ignore[ID]`.
+- SKILL.md: "Use whatever the environment has" (no Docker, no make, no Python tooling) and a
+  Step 0 sweep for the catalog.
+- Demo runs without Docker or make: `python reproduce.py --database-url ...` for any Postgres,
+  `make reproduce-postgres-url`, and `CONTAINER=podman`.
 - Demo scenario `dashboard_3x_nplus1`: one screen with three lazy relationships (author,
   comments, tags), 221 -> 3 queries with `joinedload` + `selectinload` x2. Seed adds comments
   and tags; `tests/test_demo_dashboard.py` pins the query shape for N=10 and N=100.
@@ -27,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/demo_fastapi/`: FastAPI + SQLAlchemy 2.x demo with N+1, missing-index, and batch-insert
   scenarios; `make reproduce` / `make reproduce-sqlite`.
 - CONTRIBUTING, CODE_OF_CONDUCT (Contributor Covenant 2.1), SECURITY.
+
+### Removed
+- Internal material: `docs/radar/`, `docs/article/`, `examples/radar_private/`, `scripts/radar/`,
+  `.env.radar.example`.
 
 ### Changed
 - Removed non-reproducible `92.3% | 13.07x` claim from README; numbers must come from
