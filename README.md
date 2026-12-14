@@ -5,7 +5,7 @@
 ![status](https://img.shields.io/badge/status-v0.1%20beta-orange)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Find N+1 queries and slow routes, fix them, and prove each fix with a before/after number.**
+**Find N+1 queries, slow routes and the 100 backend mistakes AI assistants ship most, fix them, and prove each fix with a before/after number.**
 
 A [Claude Code](https://docs.claude.com/en/docs/claude-code) skill plus a small Python CLI.
 Most "make it faster" advice stops at the change. This one does not accept "it feels faster":
@@ -41,6 +41,41 @@ Environment: macOS 26 on Apple Silicon (arm64), Python 3.14, Postgres 16 in Dock
   identity map returns an already loaded author without a new query. Collections get no such help.
 - **What did not improve.** The index barely matters on SQLite with 5,000 rows: one run was
   *slower*. On Postgres it helped 1.3–1.4×. An index is not a free win; measure it with your data.
+
+## The 100 mistakes
+
+[`references/ai-backend-mistakes.md`](references/ai-backend-mistakes.md) catalogs 100 backend and
+database mistakes that AI assistants ship again and again, in 10 groups of 10. Every row says how
+to **detect** it (in any stack), how to **fix** it, and how to **prove** the fix:
+
+| Group | Examples |
+|---|---|
+| Q · Queries and ORM | N+1, eager loading everything, deep OFFSET, row-by-row writes |
+| X · Indexes and schema | missing/unused indexes, function on indexed column, money as float |
+| T · Transactions and concurrency | read-modify-write races, retrying non-idempotent writes |
+| M · Migrations | NOT NULL without default, index without CONCURRENTLY, destructive renames |
+| C · Connections and async | blocking calls in `async def`, no timeouts, pool exhaustion |
+| R · Routes and API | sequential I/O, cache without invalidation, chatty endpoints |
+| S · Security | SQL injection, IDOR, hardcoded secrets, mass assignment |
+| D · Data correctness | naive datetimes, NULL semantics, unstable pagination |
+| E · Errors and resilience | swallowed exceptions, health checks that always say OK |
+| A · AI habits | deprecated APIs, hallucinated packages, tests that assert the mock, "faster" without a number |
+
+No public study ranks these by frequency, and the catalog doesn't invent a ranking. It cites the
+studies that measured a category: about 40% of Copilot programs vulnerable (Pearce et al.), 5.2–21.7%
+hallucinated packages (Spracklen et al.), ~8x more excessive I/O in AI-authored PRs (CodeRabbit).
+
+`dbro-scan` flags 13 of them statically in Python (stdlib only). On this repo's demo app it finds the
+row-by-row commit, the demo's deliberate "before" case:
+
+```text
+$ dbro-scan examples/demo_fastapi
+examples/demo_fastapi/app/main.py:130:9  Q08  warning  commit inside a loop (row-by-row writes); one transaction, bulk insert
+    db.commit()
+```
+
+It does **not** see the lazy N+1 in the same app, since that one only exists at runtime. Counting
+queries catches it. Use both.
 
 ## See it
 
@@ -84,8 +119,8 @@ pipx install '.[sqlalchemy]'      # or: uv tool install '.[sqlalchemy]'
 pipx install '.[postgres]'        # adds psycopg for Postgres
 ```
 
-Entry points: `dbro-querycount`, `dbro-bench`, `dbro-explain`. The scripts in `scripts/` work
-without installing.
+Entry points: `dbro-querycount`, `dbro-bench`, `dbro-explain`, `dbro-scan`. The scripts in
+`scripts/` work without installing.
 
 ## Quickstart (5 minutes)
 
@@ -93,11 +128,14 @@ without installing.
 # 1) See an N+1 and the guard that catches it
 dbro-querycount
 
-# 2) Reproduce every number above (SQLite only, no Docker)
-cd examples/demo_fastapi && make reproduce-sqlite
+# 2) Sweep your code for the catalog rules (Python)
+dbro-scan app/ --fail-on warning
 
-# 3) Postgres too (needs Docker)
-make reproduce
+# 3) Reproduce every number above. No Docker or make required:
+cd examples/demo_fastapi
+python reproduce.py --backend sqlite                                   # just Python
+python reproduce.py --backend postgres --database-url postgresql://...  # any Postgres you have
+make reproduce                                                          # or Docker (CONTAINER=podman works too)
 
 # 4) Benchmark any command before/after and log the gain
 dbro-bench --cmd "curl -s localhost:8000/your-route" --n 30 --warmup 5 --label baseline --out /tmp/base.json
@@ -145,6 +183,7 @@ checks the 1 + authors + 2N shape for N=10 and N=100, and the constant 3 after t
 |---|---|
 | `dbro-querycount` | SQLAlchemy query counter: totals by statement type, repeated SQL (the N+1 fingerprint), budgets that raise in tests. |
 | `dbro-bench` | Latency benchmark (median, p95, n, warmup) and `--compare` that writes % and Nx to a markdown log. Stdlib only. |
+| `dbro-scan` | Static sweep of Python code for 13 catalog rules (N+1 calls in loops, SQL injection, blocking in async, no timeout, float money, naive datetimes, swallowed exceptions, risky migrations…). JSON output, `--fail-on` for CI, inline `# dbro: ignore[ID]`. |
 | `dbro-explain` | Dialect-aware EXPLAIN. Read-only with a timeout, password redaction, `--json`, and `--suggest-index --verify` on a **local** copy only. |
 
 ## When not to use it, and limits
@@ -159,6 +198,8 @@ checks the 1 + authors + 2N shape for N=10 and N=100, and the constant 3 after t
 - **Eager loading has a cost.** `joinedload` on a collection multiplies rows. `selectinload` sends a
   big `IN (...)`. Loading what the screen doesn't use wastes memory. Fix the loop you measured, not
   every relationship.
+- **`dbro-scan` is a first pass, not proof.** It's heuristic and Python-only. It can't see lazy
+  loads or data-dependent problems. Every finding still goes through count/explain/bench.
 - **Tooling is Python-first.** The bundled CLIs target Python with SQLAlchemy, on PostgreSQL and
   SQLite. The method, and the references for Django, Prisma, TypeORM/Sequelize/Knex and ActiveRecord,
   apply to any stack. Counting there uses that stack's own hooks.
@@ -177,6 +218,7 @@ They complement each other. Detectors *suggest*; this project *proves and record
 
 ## Docs
 
+- [`references/ai-backend-mistakes.md`](references/ai-backend-mistakes.md): the 100 mistakes, each with detect/fix/prove
 - [`references/query-counting.md`](references/query-counting.md): counting queries per stack, plus CI guards
 - [`references/db-optimization.md`](references/db-optimization.md): DB antipatterns and fixes (N+1, indexes, batching, pagination)
 - [`references/route-optimization.md`](references/route-optimization.md): endpoint-level wins (blocking calls, concurrent I/O, payload size, caching)

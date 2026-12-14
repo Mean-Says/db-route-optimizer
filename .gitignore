@@ -14,5 +14,4 @@ examples/demo_fastapi/runs/*/run-*.json
 *.db
 .env
 .env.*
-!.env.radar.example
 !.env.example
