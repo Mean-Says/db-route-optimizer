@@ -7,10 +7,10 @@ import os
 
 from fastapi import Depends, FastAPI, Query
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .db import create_schema, get_session, make_engine
-from .models import OrderRow, Product, User
+from .models import OrderRow, Post, Product, User
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///demo.db")
 engine = make_engine(DATABASE_URL)
@@ -55,6 +55,47 @@ def users_selectin(db: Session = Depends(session_dep), limit: int = Query(50, ge
     ).all()
     payload = _users_payload(users)
     return {"users": payload, "hash": _hash(payload)}
+
+
+def _dashboard_payload(posts: list[Post]) -> list[dict]:
+    """One screen, three relationships per row: author, comments and tags."""
+    return [
+        {
+            "id": p.id,
+            "title": p.title,
+            "author": p.author.name,
+            "comments": len(p.comments),
+            "tags": sorted(t.name for t in p.tags),
+        }
+        for p in posts
+    ]
+
+
+def _dashboard_query(limit: int):
+    return select(Post).order_by(Post.id).limit(limit)
+
+
+@app.get("/dashboard/nplus1")
+def dashboard_nplus1(db: Session = Depends(session_dep), limit: int = Query(100, ge=1, le=1000)):
+    """BEFORE: three lazy relationships per row, so N+1 three times on one screen."""
+    posts = db.scalars(_dashboard_query(limit)).all()
+    payload = _dashboard_payload(posts)
+    return {"posts": payload, "hash": _hash(payload)}
+
+
+@app.get("/dashboard/eager")
+def dashboard_eager(db: Session = Depends(session_dep), limit: int = Query(100, ge=1, le=1000)):
+    """AFTER: one change, the loader strategy. joinedload for the many-to-one,
+    selectinload for the two collections."""
+    posts = db.scalars(
+        _dashboard_query(limit).options(
+            joinedload(Post.author),
+            selectinload(Post.comments),
+            selectinload(Post.tags),
+        )
+    ).all()
+    payload = _dashboard_payload(posts)
+    return {"posts": payload, "hash": _hash(payload)}
 
 
 @app.get("/products")
