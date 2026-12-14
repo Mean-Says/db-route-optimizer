@@ -3,9 +3,10 @@ name: db-route-optimizer
 description: >-
   Identifies and fixes performance bottlenecks in database queries and API routes/endpoints,
   proves N+1 with deterministic query counting, and quantifies every fix by benchmarking
-  before vs after (% improvement + Nx speedup) into an optimization log. Stack-agnostic:
-  works with any relational DB and ORM (PostgreSQL/MySQL/SQLite; SQLAlchemy/Django/Prisma/
-  TypeORM/ActiveRecord) and any web framework (FastAPI/Express/Django/Rails/etc). Use when the
+  before vs after (% improvement + Nx speedup) into an optimization log. The method and
+  references cover any relational DB, ORM and web framework (SQLAlchemy, Django, Prisma,
+  TypeORM, ActiveRecord; FastAPI, Express, Rails); the bundled scripts are Python-first
+  (SQLAlchemy on PostgreSQL/SQLite). Use when the
   user wants to optimize or speed up a slow query or endpoint, fix N+1 queries, add missing
   indexes, reduce latency, profile a route, count queries, or benchmark before/after
   performance. Triggers: "optimize this query/route", "it's slow", "make it faster", "N+1",

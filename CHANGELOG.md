@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Demo scenario `dashboard_3x_nplus1`: one screen with three lazy relationships (author,
+  comments, tags), 221 -> 3 queries with `joinedload` + `selectinload` x2. Seed adds comments
+  and tags; `tests/test_demo_dashboard.py` pins the query shape for N=10 and N=100.
+- First Postgres 16 measurements of the demo (two runs per backend) in `optimization_log.md`.
+- README: results table up top, real CLI output, "Lock it in CI", limits and "when not to use",
+  comparison with APMs/Bullet/nplusone, badges.
 - Installable package `db-route-optimizer` (`pyproject.toml`) with extras
   `[sqlalchemy]`, `[postgres]`, `[dev]`.
 - CLI entry points: `dbro-bench`, `dbro-querycount`, `dbro-explain`.

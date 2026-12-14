@@ -1,12 +1,12 @@
 {
   "environment": {
-    "timestamp": "2026-10-23T14:44:35.566429+00:00",
-    "git_sha": "8d7940111372bdc4e2332a7796cd53d95c2862f7",
+    "timestamp": "2026-12-14T07:11:20.623052+00:00",
+    "git_sha": "9cbd0429681f41510908c2bbad6514b4b132eec7",
     "backend": "sqlite",
-    "python": "3.12.3",
-    "platform": "Linux-6.12.94+-x86_64-with-glibc2.39",
-    "machine": "x86_64",
-    "processor": "x86_64",
+    "python": "3.14.0",
+    "platform": "macOS-26.3.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "processor": "arm",
     "seed": {
       "seed": 42,
       "counts": {
@@ -14,12 +14,17 @@
         "posts_per_user": 5,
         "products": 5000,
         "categories": 20,
-        "posts": 1000
+        "comments_per_post": 3,
+        "tags": 10,
+        "tags_per_post": 2,
+        "posts": 1000,
+        "comments": 3000,
+        "post_tags": 2000
       },
-      "database": "sqlite:////workspace/examples/demo_fastapi/demo.db",
-      "seed_seconds": 0.158,
-      "fingerprint": "f4ba0e78ff9f",
-      "notes": "Initial counts: users=200, posts=1000, products=5000, categories=20. Replaced with measured seed duration after first successful run."
+      "database": "sqlite:////Users/rafaelrenton/Documents/github/dbro-work/examples/demo_fastapi/demo.db",
+      "seed_seconds": 0.188,
+      "fingerprint": "9f58b5b85427",
+      "notes": "counts: users=200, posts=1000, products=5000, categories=20, comments=3000, tags=10, post_tags=2000; measured seed_seconds\u22480.17 on Linux/Python 3.12 (see runs/*/latest.json)."
     }
   },
   "n": 30,
@@ -32,27 +37,58 @@
       "queries_after": 2,
       "baseline": {
         "n": 30,
-        "min_ms": 11.75,
-        "mean_ms": 14.07,
-        "median_ms": 12.87,
-        "p95_ms": 22.51,
-        "max_ms": 29.13,
-        "stdev_ms": 4.06
+        "min_ms": 6.14,
+        "mean_ms": 9.71,
+        "median_ms": 7.74,
+        "p95_ms": 18.76,
+        "max_ms": 22.24,
+        "stdev_ms": 4.28
       },
       "candidate": {
         "n": 30,
-        "min_ms": 6.1,
-        "mean_ms": 6.79,
-        "median_ms": 6.79,
-        "p95_ms": 7.5,
-        "max_ms": 8.44,
-        "stdev_ms": 0.5
+        "min_ms": 3.06,
+        "mean_ms": 4.5,
+        "median_ms": 3.75,
+        "p95_ms": 8.67,
+        "max_ms": 12.89,
+        "stdev_ms": 2.07
       },
       "equality_hash_match": true,
       "hash": "9d18770c8be7adde7524ba16557e25ba739060c85bad2b95230ca72d39cf40ca",
       "comparison": {
-        "improvement_pct": 47.24,
-        "speedup": 1.9
+        "improvement_pct": 51.55,
+        "speedup": 2.06
+      }
+    },
+    {
+      "name": "dashboard_3x_nplus1",
+      "change": "lazy author/comments/tags -> joinedload + selectinload x2",
+      "rows": 100,
+      "queries_before": 221,
+      "queries_after": 3,
+      "baseline": {
+        "n": 30,
+        "min_ms": 19.35,
+        "mean_ms": 27.02,
+        "median_ms": 25.23,
+        "p95_ms": 38.02,
+        "max_ms": 43.37,
+        "stdev_ms": 6.34
+      },
+      "candidate": {
+        "n": 30,
+        "min_ms": 4.89,
+        "mean_ms": 9.91,
+        "median_ms": 9.32,
+        "p95_ms": 16.93,
+        "max_ms": 29.98,
+        "stdev_ms": 4.89
+      },
+      "equality_hash_match": true,
+      "hash": "6bea1be7bc5a23b72e08cc38b88daf4c239acd01ccf63c6892b28898f30d16eb",
+      "comparison": {
+        "improvement_pct": 63.06,
+        "speedup": 2.71
       }
     },
     {
@@ -60,30 +96,30 @@
       "change": "CREATE INDEX on products(category, name)",
       "baseline": {
         "n": 30,
-        "min_ms": 3.91,
-        "mean_ms": 4.63,
-        "median_ms": 4.57,
-        "p95_ms": 5.29,
-        "max_ms": 5.62,
-        "stdev_ms": 0.38
+        "min_ms": 2.23,
+        "mean_ms": 5.05,
+        "median_ms": 4.04,
+        "p95_ms": 9.58,
+        "max_ms": 14.54,
+        "stdev_ms": 2.86
       },
       "candidate": {
         "n": 30,
-        "min_ms": 3.91,
-        "mean_ms": 4.48,
-        "median_ms": 4.34,
-        "p95_ms": 5.2,
-        "max_ms": 6.11,
-        "stdev_ms": 0.46
+        "min_ms": 2.24,
+        "mean_ms": 3.29,
+        "median_ms": 2.99,
+        "p95_ms": 4.82,
+        "max_ms": 5.1,
+        "stdev_ms": 0.91
       },
       "equality_hash_match": true,
-      "hash": "b29d8c7fc53f2a14b37dc0c5483dd620e3fc0f6ddd1f7db57abc856611579168",
+      "hash": "dc3c9991beedfb1fc34af1e5678e5babdd8efaf3ebbad173fcfbafcf80fc9961",
       "suggest_index_verified": {
-        "raw": "verified suggestion (re-measured on local DB):\nCREATE INDEX IF NOT EXISTS ix_products_category_name ON products (category, name);\n{\n  \"database\": \"sqlite:////workspace/examples/demo_fastapi/demo.db\",\n  \"dialect\": \"sqlite\",\n  \"analyze\": true,\n  \"local\": true,\n  \"sql\": \"SELECT id, category, name, price_cents FROM products WHERE category = 'cat-01' ORDER BY name LIMIT 100\",\n  \"plan\": [\n    {\n      \"id\": 4,\n      \"parent\": 0,\n      \"detail\": \"SCAN products\"\n    },\n    {\n      \"id\": 20,\n      \"parent\": 0,\n      \"detail\": \"USE TEMP B-TREE FOR ORDER BY\"\n    }\n  ],\n  \"suggestions\": [\n    \"CREATE INDEX IF NOT EXISTS ix_products_category_name ON products (category, name);\"\n  ],\n  \"verified\": [\n    {\n      \"ddl\": \"CREATE INDEX IF NOT EXISTS ix_products_category_name ON products (category, name);\",\n      \"before\": [\n        {\n          \"id\": 4,\n          \"parent\": 0,\n          \"detail\": \"SCAN products\"\n        },\n        {\n          \"id\": 20,\n          \"parent\": 0,\n          \"detail\": \"USE TEMP B-TREE FOR ORDER BY\"\n        }\n      ],\n      \"after\": [\n        {\n          \"id\": 5,\n          \"parent\": 0,\n          \"detail\": \"SEARCH products USING INDEX ix_products_category_name (category=?)\"\n        }\n      ]\n    }\n  ]\n}\n"
+        "raw": "verified suggestion (re-measured on local DB):\nCREATE INDEX IF NOT EXISTS ix_products_category_name ON products (category, name);\n{\n  \"database\": \"sqlite:////Users/rafaelrenton/Documents/github/dbro-work/examples/demo_fastapi/demo.db\",\n  \"dialect\": \"sqlite\",\n  \"analyze\": true,\n  \"local\": true,\n  \"sql\": \"SELECT id, category, name, price_cents FROM products WHERE category = 'cat-01' ORDER BY name LIMIT 100\",\n  \"plan\": [\n    {\n      \"id\": 4,\n      \"parent\": 0,\n      \"detail\": \"SCAN products\"\n    },\n    {\n      \"id\": 20,\n      \"parent\": 0,\n      \"detail\": \"USE TEMP B-TREE FOR ORDER BY\"\n    }\n  ],\n  \"suggestions\": [\n    \"CREATE INDEX IF NOT EXISTS ix_products_category_name ON products (category, name);\"\n  ],\n  \"verified\": [\n    {\n      \"ddl\": \"CREATE INDEX IF NOT EXISTS ix_products_category_name ON products (category, name);\",\n      \"before\": [\n        {\n          \"id\": 4,\n          \"parent\": 0,\n          \"detail\": \"SCAN products\"\n        },\n        {\n          \"id\": 20,\n          \"parent\": 0,\n          \"detail\": \"USE TEMP B-TREE FOR ORDER BY\"\n        }\n      ],\n      \"after\": [\n        {\n          \"id\": 5,\n          \"parent\": 0,\n          \"detail\": \"SEARCH products USING INDEX ix_products_category_name (category=?)\"\n        }\n      ]\n    }\n  ]\n}\n"
       },
       "comparison": {
-        "improvement_pct": 5.03,
-        "speedup": 1.05
+        "improvement_pct": 25.99,
+        "speedup": 1.35
       }
     },
     {
@@ -92,30 +128,30 @@
       "rows": 200,
       "baseline": {
         "n": 30,
-        "min_ms": 92.84,
-        "mean_ms": 135.6,
-        "median_ms": 133.45,
-        "p95_ms": 177.38,
-        "max_ms": 189.96,
-        "stdev_ms": 25.09
+        "min_ms": 83.23,
+        "mean_ms": 105.5,
+        "median_ms": 99.14,
+        "p95_ms": 140.26,
+        "max_ms": 152.23,
+        "stdev_ms": 19.02
       },
       "candidate": {
         "n": 30,
-        "min_ms": 11.21,
-        "mean_ms": 13.24,
-        "median_ms": 12.29,
-        "p95_ms": 14.1,
-        "max_ms": 35.85,
-        "stdev_ms": 4.28
+        "min_ms": 6.18,
+        "mean_ms": 8.15,
+        "median_ms": 7.98,
+        "p95_ms": 10.78,
+        "max_ms": 11.57,
+        "stdev_ms": 1.41
       },
-      "rows_per_s_before_median": 1498.7,
-      "rows_per_s_after_median": 16273.4,
+      "rows_per_s_before_median": 2017.3,
+      "rows_per_s_after_median": 25062.7,
       "equality_rowcount_match": true,
       "checksum_before": "0ae90cbaa4b3cfd6181e952c81d863f4a7eda90860d34701b0d39124d5e29a33",
       "checksum_after": "7b94c2ea4ee13a330afb0472d05346276ff008fe91f0c299b4e4f9db9bb76d6b",
       "comparison": {
-        "improvement_pct": 90.79,
-        "speedup": 10.86
+        "improvement_pct": 91.95,
+        "speedup": 12.42
       }
     }
   ]

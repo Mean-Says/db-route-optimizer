@@ -1,149 +1,194 @@
 # db-route-optimizer
 
-A [Claude Code](https://docs.claude.com/en/docs/claude-code) **skill** (and CLI) that finds
-and fixes database / API performance bottlenecks — and **proves every fix with a number**.
+[![ci](https://github.com/Mean-Says/db-route-optimizer/actions/workflows/ci.yml/badge.svg)](https://github.com/Mean-Says/db-route-optimizer/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+![status](https://img.shields.io/badge/status-v0.1%20beta-orange)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Most "make it faster" advice stops at the change. This skill enforces a measurement-first loop:
-prove the problem (count queries / read the plan), benchmark the baseline, apply one change,
-re-benchmark, and record the **% improvement and Nx speedup** to a log. No claim without a
-reproducible log from `make reproduce`.
+**Find N+1 queries and slow routes, fix them, and prove each fix with a before/after number.**
 
-Open source (MIT), for public benefit. Not sold. No SaaS, no paid plan.
+A [Claude Code](https://docs.claude.com/en/docs/claude-code) skill plus a small Python CLI.
+Most "make it faster" advice stops at the change. This one does not accept "it feels faster":
+count the queries, benchmark the baseline, change one thing, benchmark again, and write the
+result to a log anyone can reproduce.
 
-Core stack for v0.1: **Python**, SQLAlchemy (optional), PostgreSQL / SQLite.
+> No claim without a reproducible log. Every number on this page comes from
+> [`examples/demo_fastapi/optimization_log.md`](examples/demo_fastapi/optimization_log.md)
+> and the run JSON next to it.
 
-## Installation
+## What it found in the demo
 
-### As a Claude Code skill
+A FastAPI + SQLAlchemy 2.x app with four classic problems, run against **PostgreSQL 16** (Docker)
+and **SQLite**. One change per scenario, same response checked by hash.
+Two full runs per backend; both are in the log.
 
-Clone or copy this folder into your Claude Code skills directory (see the
-[official docs](https://docs.claude.com/en/docs/claude-code/skills) for the current path):
+| Scenario | The one change | Queries per request | Postgres 16, median (run 1 · run 2) | SQLite, median (run 1 · run 2) |
+|---|---|---:|---|---|
+| One screen, **three N+1** (author, comments, tags) | lazy → `joinedload` + `selectinload` ×2 | **221 → 3** | 77.9 → 8.3 ms · 71.5 → 10.9 ms (**6.6–9.3×**) | 21.2 → 5.2 ms · 25.2 → 9.3 ms (2.7–4.1×) |
+| Classic N+1 (users → posts) | lazy → `selectinload` | **51 → 2** | 16.2 → 5.2 ms · 21.8 → 8.8 ms (2.5–3.1×) | 7.4 → 3.3 ms · 7.7 → 3.8 ms (2.1–2.3×) |
+| Row-by-row insert (200 rows) | one transaction, bulk | — | 196.9 → 21.2 ms · 152.9 → 12.4 ms (9.3–12.4×) | 131.6 → 10.3 ms · 99.1 → 8.0 ms (12.4–12.8×) |
+| Missing index on filter + order | index on `(category, name)` | — | 4.7 → 3.6 ms · 4.5 → 3.1 ms (1.3–1.4×) | 2.9 → 3.1 ms · 4.0 → 3.0 ms (**0.9–1.4×, noise**) |
+
+Environment: macOS 26 on Apple Silicon (arm64), Python 3.14, Postgres 16 in Docker, `n=30`,
+`warmup=5`, `--seed 42`, commit `9cbd042`. Full environment block in
+`runs/<backend>/latest.json`.
+
+**How to read it:**
+- **Query counts are deterministic.** The milliseconds vary between runs on the same machine.
+  Trust the counts and the direction, not the exact milliseconds.
+- **Why 221 and not 301.** The dashboard lists 100 posts: 1 query for the list, 100 for comments
+  and 100 for tags. Authors cost only 20 queries, because 100 posts share 20 authors and the ORM's
+  identity map returns an already loaded author without a new query. Collections get no such help.
+- **What did not improve.** The index barely matters on SQLite with 5,000 rows: one run was
+  *slower*. On Postgres it helped 1.3–1.4×. An index is not a free win; measure it with your data.
+
+## See it
+
+`dbro-querycount` runs a lazy loop and a batched one, then shows the guard catching the N+1
+(real output):
+
+```text
+$ dbro-querycount
+N+1:     51 queries  {'SELECT': 51}
+batched: 2 queries  {'SELECT': 2}
+guard caught it -> expected <= 5 queries, got 51. likely N+1: ['50x SELECT posts.id, posts.user_id FROM posts WHERE posts.user_id = ?']
+```
+
+The demo on Postgres (real output of `make reproduce`, second run, Postgres part):
+
+```text
+$ make reproduce
+backend=postgres n=30 warmup=5 sha=9cbd042
+scenario                            med_b    med_a    impr%     Nx    eq        q
+nplus1_selectinload                 21.79     8.81    59.57   2.47  True    51->2
+dashboard_3x_nplus1                 71.49    10.88    84.78   6.57  True   221->3
+missing_index_category_name          4.50     3.14    30.22   1.43  True
+batch_insert                       152.92    12.36    91.92  12.37  True
+```
+
+## Install
+
+**As a Claude Code skill:**
 
 ```bash
 git clone https://github.com/Mean-Says/db-route-optimizer.git ~/.claude/skills/db-route-optimizer
 ```
 
-Then ask Claude things like *"optimize this endpoint and show me the before/after"*,
-*"is this an N+1?"*, or *"add an index and prove the speedup"*.
+Then ask Claude things like *"is this endpoint doing N+1? prove it"*, *"optimize this route and
+show me before/after"* or *"add an index and measure whether it helps"*.
 
-### As a CLI (`pipx` / `uv`)
-
-From a checkout (or after publish to PyPI):
+**As a CLI**, from a checkout (not on PyPI yet):
 
 ```bash
-# pipx
-pipx install .
-
-# or uv
-uv tool install .
-
-# with SQLAlchemy / Postgres extras
-pipx install '.[sqlalchemy]'
-pipx install '.[postgres]'
+pipx install '.[sqlalchemy]'      # or: uv tool install '.[sqlalchemy]'
+pipx install '.[postgres]'        # adds psycopg for Postgres
 ```
 
-Entry points: `dbro-bench`, `dbro-querycount`, `dbro-explain`.
+Entry points: `dbro-querycount`, `dbro-bench`, `dbro-explain`. The scripts in `scripts/` work
+without installing.
 
-Without installing, the scripts still work:
-
-```bash
-python scripts/bench.py --help
-python scripts/querycount.py
-python scripts/explain_query.py --help
-```
-
-## 5-minute quickstart
+## Quickstart (5 minutes)
 
 ```bash
-# 1) Prove N+1 by counting (needs: pip install '.[sqlalchemy]')
+# 1) See an N+1 and the guard that catches it
 dbro-querycount
-#   N+1:     51 queries ...
-#   batched: 2 queries ...
 
-# 2) Explain a query (local SQLite / Postgres only for ANALYZE)
-export DATABASE_URL=sqlite:///tmp/demo.db
-dbro-explain --plain "SELECT 1"
+# 2) Reproduce every number above (SQLite only, no Docker)
+cd examples/demo_fastapi && make reproduce-sqlite
 
-# 3) Bench before/after and log the gain (stdlib only)
-dbro-bench --cmd "python -c 'pass'" --n 30 --warmup 5 --label baseline --out /tmp/base.json
-dbro-bench --cmd "python -c 'pass'" --n 30 --warmup 5 --label candidate --out /tmp/cand.json
-dbro-bench --compare /tmp/base.json /tmp/cand.json --name "noop" --log /tmp/optimization_log.md
+# 3) Postgres too (needs Docker)
+make reproduce
 
-# Portuguese output
-dbro-bench --lang pt-BR --compare /tmp/base.json /tmp/cand.json --name "noop"
+# 4) Benchmark any command before/after and log the gain
+dbro-bench --cmd "curl -s localhost:8000/your-route" --n 30 --warmup 5 --label baseline --out /tmp/base.json
+#   ...apply ONE change...
+dbro-bench --cmd "curl -s localhost:8000/your-route" --n 30 --warmup 5 --label candidate --out /tmp/cand.json
+dbro-bench --compare /tmp/base.json /tmp/cand.json --name "eager load" --log optimization_log.md
 ```
 
-Reproducible demo (3 scenarios × Postgres + SQLite):
+All CLIs take `--lang pt-BR`.
 
-```bash
-cd examples/demo_fastapi
-make reproduce-sqlite   # no Docker
-make reproduce          # Postgres 16 via docker compose + SQLite
-```
-
-Numbers in docs come only from the log under `examples/demo_fastapi/`
-([optimization_log.md](examples/demo_fastapi/optimization_log.md) +
-`runs/<backend>/latest.json`). Example (SQLite, n=30, warmup=5, seed=42 — see log for
-environment): N+1 **51→2 queries**, median **~47% faster**; batch insert median **~91% faster**.
-Missing-index latency on SQLite at 5k rows is small; see the verified suggest-index entry in the
-JSON. Placeholders look like `[MEDIR: ...]` until measured.
-
-## What it does
-
-- **Detects** common killers: N+1, missing indexes, row-by-row writes.
-- **Proves N+1** by counting queries (`1 + N` over a list = N+1).
-- **Benchmarks** before vs after (median / p95) into a markdown log.
-- **EXPLAIN** with read-only + timeout, password redaction, and verified `--suggest-index`
-  on a local copy only.
-- **Keeps you honest**: one change per comparison; equality checked; CI query guard.
-
-## The workflow
+## How it works
 
 ```
-1. Identify & prove   count queries / EXPLAIN — don't guess
-2. Baseline           benchmark current code, save numbers
+1. Identify & prove   count queries / EXPLAIN. Don't guess.
+2. Baseline           benchmark the current code, save the numbers
 3. Optimize           apply ONE change (isolate the variable)
 4. Re-benchmark       same conditions, candidate code
 5. Compare & record   % faster + Nx speedup -> optimization log
-6. Verify             identical output + tests pass + CI query guard
+6. Verify             identical output + tests pass + query guard in CI
 ```
+
+The skill (`SKILL.md`) makes Claude follow this loop. If it can't measure, it says so instead of
+claiming a speedup.
+
+## Lock it in CI
+
+An N+1 fix is only done when it can't come back. Assert the query count of a code path, so a
+future change that reintroduces the loop fails the build (from
+[`examples/test_query_guard.py`](examples/test_query_guard.py)):
+
+```python
+from db_route_optimizer.querycount import count_queries
+
+with count_queries(engine) as qc:
+    load_dashboard(session)
+qc.assert_max(5)   # fails with "expected <= 5 queries, got 51" and the repeated SQL
+```
+
+The demo itself is pinned the same way: [`tests/test_demo_dashboard.py`](tests/test_demo_dashboard.py)
+checks the 1 + authors + 2N shape for N=10 and N=100, and the constant 3 after the fix.
 
 ## Tools
 
 | Tool | What it does |
-|------|----------------|
-| `dbro-bench` / `scripts/bench.py` | Latency bench + `--compare` (stdlib). |
-| `dbro-querycount` / `scripts/querycount.py` | SQLAlchemy query counter, duplicates, raise/fail mode. |
-| `dbro-explain` / `scripts/explain_query.py` | Dialect-aware EXPLAIN; read-only; `--suggest-index --verify`. |
+|---|---|
+| `dbro-querycount` | SQLAlchemy query counter: totals by statement type, repeated SQL (the N+1 fingerprint), budgets that raise in tests. |
+| `dbro-bench` | Latency benchmark (median, p95, n, warmup) and `--compare` that writes % and Nx to a markdown log. Stdlib only. |
+| `dbro-explain` | Dialect-aware EXPLAIN. Read-only with a timeout, password redaction, `--json`, and `--suggest-index --verify` on a **local** copy only. |
 
-## References (`references/`)
+## When not to use it, and limits
 
-- `db-optimization.md` — DB antipatterns & fixes
-- `route-optimization.md` — endpoint-level wins
-- `query-counting.md` — counting queries per stack + CI guard
+- **Not an APM.** It does not watch production. Use it on a route you already suspect, or to prove a fix.
+- **No `EXPLAIN ANALYZE` against production.** ANALYZE runs the query. The tool refuses non-SELECT
+  statements and is meant for a local or sanitized copy.
+- **Small data hides real problems and fakes wins.** 5,000 rows on SQLite showed no index gain. Measure
+  with data close to production size.
+- **One machine, two runs.** The demo numbers show direction, not a universal speedup. Your app,
+  data and hardware decide.
+- **Eager loading has a cost.** `joinedload` on a collection multiplies rows. `selectinload` sends a
+  big `IN (...)`. Loading what the screen doesn't use wastes memory. Fix the loop you measured, not
+  every relationship.
+- **Tooling is Python-first.** The bundled CLIs target Python with SQLAlchemy, on PostgreSQL and
+  SQLite. The method, and the references for Django, Prisma, TypeORM/Sequelize/Knex and ActiveRecord,
+  apply to any stack. Counting there uses that stack's own hooks.
 
-## Why not just an APM / nplusone / a linter?
+## Compared to
 
-Those are complementary: detectors *suggest*; this project *proves and records* with a
-reproducible before/after log.
+| | Detects N+1 | Proves the fix with before/after | Writes a reproducible log | Guard in tests |
+|---|:-:|:-:|:-:|:-:|
+| APM (Datadog, New Relic, Sentry) | in production | partly (graphs) | no | no |
+| [Bullet](https://github.com/flyerhzm/bullet) (Rails) | yes | no | no | yes (`Bullet.raise`) |
+| [nplusone](https://github.com/jmcdc/nplusone) (Python) | yes | no | no | yes |
+| Linters / AI review | suggests | no | no | no |
+| **db-route-optimizer** | yes (by counting) | **yes** | **yes** | yes |
 
-## Contributing / security
+They complement each other. Detectors *suggest*; this project *proves and records*.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
-[SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md).
+## Docs
 
-## Radar de Empregos playbook (Etapa 2 prep)
+- [`references/query-counting.md`](references/query-counting.md): counting queries per stack, plus CI guards
+- [`references/db-optimization.md`](references/db-optimization.md): DB antipatterns and fixes (N+1, indexes, batching, pagination)
+- [`references/route-optimization.md`](references/route-optimization.md): endpoint-level wins (blocking calls, concurrent I/O, payload size, caching)
+- [`examples/demo_fastapi/`](examples/demo_fastapi/): the reproducible demo
+- [`CHANGELOG.md`](CHANGELOG.md)
 
-Closed-app measurements stay private. Public hooks/checklists/scripts:
-[`docs/radar/`](docs/radar/README.md). Requires a sanitized local Postgres copy — see the access
-table in that README.
+## Status
 
-## Article drafts (Etapa 3)
+v0.1 beta: no tagged release, not on PyPI yet. The Python tooling and the demo are measured end to
+end. Next: a tagged release, PyPI, and counting helpers outside SQLAlchemy. Issues and PRs are welcome.
 
-PT-BR + EN drafts (demo numbers from measured logs; Radar still `[MEDIR]`):
-[`docs/article/`](docs/article/README.md). Not for public posting until placeholders are cleared.
+## Contributing, security, license
 
-## License
-
-MIT — see [LICENSE](LICENSE).
-
+[CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) ·
+[SECURITY.md](SECURITY.md) · MIT, see [LICENSE](LICENSE).
