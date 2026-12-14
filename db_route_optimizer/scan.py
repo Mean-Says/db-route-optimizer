@@ -46,13 +46,32 @@ RULES: dict[str, tuple[str, str]] = {
 }
 
 _DB_CALLS_ALWAYS = {"execute", "scalars", "scalar", "fetchall", "fetchone", "executemany", "query"}
+# MongoDB (pymongo/motor) calls whose names don't collide with common str/list methods
+_DB_CALLS_MONGO = {"find_one", "count_documents", "aggregate", "insert_one", "update_one",
+                   "replace_one", "delete_one", "find_one_and_update"}
 _DB_CALLS_ON_MANAGER = {"get", "filter", "filter_by", "exclude", "first", "all", "count", "exists"}
 _HTTP_LIBS = {"requests", "httpx"}
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 _BLOCKING_IN_ASYNC = {("time", "sleep"), ("requests", None), ("urllib", None)}
 _SECRET_NAME = re.compile(r"(passw(or)?d|secret|api[_-]?key|token|private[_-]?key)", re.I)
+# names that mention "token"/"secret" but hold a name, a path or a setting, not the secret itself
+_NOT_A_SECRET_NAME = re.compile(
+    r"(_name|_header|_model|_method|_charset|_dir|_path|_file|_url|_cookie|_type|_field|_prefix|"
+    r"_suffix|_pattern|_regex|_format|_key_name|_env|_var)$|^(censor|module)_|tokeniz",
+    re.I,
+)
+# values shaped like an identifier, header, dotted path, file path, mask or template
+_NOT_A_SECRET_VALUE = re.compile(
+    r"^(/|[\w.-]+\.[A-Z]\w+$|X-[\w-]+$|\*+|.*\{\w*\})"
+)
 _MONEY_NAME = re.compile(r"(price|amount|total|balance|cost|fee|money|salary|valor|preco|saldo)", re.I)
 _SQL_START = re.compile(r"^\s*(select|insert|update|delete|with)\b", re.I)
+_SQL_ANYWHERE = re.compile(
+    r"\b(select\b.+\bfrom|insert\s+into|update\b.+\bset|delete\s+from|where\b|order\s+by)\b",
+    re.I | re.S,
+)
+# receivers for .text()/.raw() that are SQL builders, not e.g. matplotlib's ax.text()
+_SQL_TEXT_RECEIVERS = {"", "sa", "sqlalchemy", "sql", "objects"}
 _IGNORE = re.compile(r"#\s*dbro:\s*ignore\[([A-Z0-9, ]+)\]")
 
 
@@ -84,11 +103,22 @@ def _dotted(node: ast.AST) -> list[str]:
     return list(reversed(parts))
 
 
+def _has_string_literal(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp):
+        return _has_string_literal(node.left) or _has_string_literal(node.right)
+    return False
+
+
 def _is_formatted_string(node: ast.AST) -> bool:
     if isinstance(node, ast.JoinedStr):
         return any(isinstance(v, ast.FormattedValue) for v in node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mod, ast.Add)):
-        return True
+        # `a + b` on numbers (e.g. plot coordinates) is not a string being built
+        return _has_string_literal(node)
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
@@ -157,10 +187,9 @@ class _Visitor(ast.NodeVisitor):
     visit_AsyncFor = visit_For
 
     def visit_While(self, node):
-        self.visit(node.test)
-        self._in_loop(node.body)
-        for n in node.orelse:
-            self.visit(n)
+        # `while` is how batch/keyset loops are written (one query per batch, not per row),
+        # so it does not count as the "for each row" shape of an N+1.
+        self.generic_visit(node)
 
     def _visit_comp(self, node):
         for gen in node.generators:
@@ -205,6 +234,8 @@ class _Visitor(ast.NodeVisitor):
         if self.loop_depth and name:
             if name in _DB_CALLS_ALWAYS and receiver:
                 self._add("Q01", node, f".{name}() in a loop")
+            elif name in _DB_CALLS_MONGO and receiver:
+                self._add("Q01", node, f".{name}() in a loop")
             elif name in _DB_CALLS_ON_MANAGER and any(r in ("objects", "query") for r in receiver):
                 self._add("Q01", node, f".{name}() on a manager/query in a loop")
 
@@ -216,7 +247,11 @@ class _Visitor(ast.NodeVisitor):
         if name in {"execute", "text", "raw", "executescript", "executemany", "exec_driver_sql"}:
             if node.args and _is_formatted_string(node.args[0]):
                 head = _string_head(node.args[0])
-                if _SQL_START.search(head) or name in {"text", "raw", "exec_driver_sql"}:
+                sql_like = _SQL_START.search(head) or _SQL_ANYWHERE.search(head)
+                sql_builder = name in {"text", "raw", "exec_driver_sql"} and (
+                    ".".join(receiver) in _SQL_TEXT_RECEIVERS or name == "exec_driver_sql"
+                )
+                if sql_like or sql_builder:
                     self._add("S01", node, f"{name}(...)")
 
         # C05: HTTP without timeout
@@ -277,8 +312,12 @@ class _Visitor(ast.NodeVisitor):
             return
         # S03: hardcoded secret
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            if any(_SECRET_NAME.search(n) for n in names) and len(value.value) >= 8:
-                if not value.value.startswith(("${", "<", "changeme", "your-")):
+            secret_names = [
+                n for n in names if _SECRET_NAME.search(n) and not _NOT_A_SECRET_NAME.search(n)
+            ]
+            v = value.value
+            if secret_names and len(v) >= 8 and not _NOT_A_SECRET_VALUE.match(v):
+                if not v.startswith(("${", "<", "changeme", "your-")):
                     self._add("S03", node, ", ".join(names))
         # D01: Float for money
         if isinstance(value, ast.Call) and any(_MONEY_NAME.search(n) for n in names):

@@ -16,6 +16,8 @@ def rules(src: str) -> list[str]:
         ("posts = [db.scalars(q(u)).all() for u in users]\n", "Q01"),
         ("for u in users:\n    Post.objects.filter(user=u)\n", "Q01"),
         ("for u in users:\n    session.query(Post).filter_by(user_id=u.id).all()\n", "Q01"),
+        ("for u in users:\n    u['n'] = db.analyses.count_documents({'user_id': u['_id']})\n", "Q01"),
+        ("for u in users:\n    db.orders.find_one({'user_id': u['_id']})\n", "Q01"),
         # Q03
         ('cur.execute("SELECT * FROM users")\n', "Q03"),
         # Q08
@@ -26,6 +28,8 @@ def rules(src: str) -> list[str]:
         ('cur.execute("UPDATE t SET a = {}".format(a))\n', "S01"),
         # S03
         ('API_KEY = "sk-live-1234567890abcdef"\n', "S03"),
+        ('DB_PASSWORD = "supersecretpassword"\n', "S03"),
+        ('SECRET_KEY = "django-insecure-8f2k1m9x"\n', "S03"),
         # C03
         ("async def h():\n    time.sleep(1)\n", "C03"),
         ("async def h():\n    requests.get('http://x', timeout=2)\n", "C03"),
@@ -80,6 +84,28 @@ def test_rule_fires(src, expected):
         'PASSWORD = "changeme"\n',
         # commit once, after the loop
         "for r in rows:\n    db.add(r)\ndb.commit()\n",
+        # plotting: ax.text() with arithmetic coordinates is not SQL
+        "for b in bars:\n    ax.text(b.get_x() + b.get_width() / 2, n, label)\n",
+        "ax.text(x, y, f'{pct:.1f}%')\n",
+        # keyset/batch loop: one query per batch, not per row
+        (
+            "while True:\n"
+            "    ids = cur.execute('SELECT id FROM t WHERE id > %s ORDER BY id LIMIT %s', (last, n)).fetchall()\n"
+            "    if not ids:\n        break\n"
+            "    cur.execute('UPDATE t SET done = true WHERE id = ANY(%s)', ([i[0] for i in ids],))\n"
+            "    conn.commit()\n"
+            "    last = ids[-1][0]\n"
+        ),
+        # names and settings that only mention "token"/"secret"
+        "CENSOR_TOKEN = '********'\n",
+        "SECRET_HEADER: str = 'X-App-Proxy-Secret'\n",
+        "ACCESS_TOKEN_MODEL = 'api.OAuthAccessToken'\n",
+        "TOKEN_COOKIE_NAME = 'app.oidc_id_token'\n",
+        "secrets_dir = '/run/secrets'\n",
+        "token_endpoint_auth_method = 'client_secret_post'\n",
+        "MODULE_TOKEN = '{module}'\n",
+        # one aggregate instead of a count per row
+        "counts = list(db.analyses.aggregate([{'$match': {'user_id': {'$in': ids}}}]))\n",
     ],
 )
 def test_clean_code_has_no_findings(src):

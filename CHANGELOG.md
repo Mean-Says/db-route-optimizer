@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Claude Code plugin packaging (`.claude-plugin/plugin.json`, `marketplace.json`, icon):
+  `/plugin marketplace add Mean-Says/db-route-optimizer`.
+- `dbro-scan` Q01 covers MongoDB calls (`count_documents`, `find_one`, `aggregate`, ...).
+- `references/query-counting.md`: counting with pymongo command listeners, and the aggregate fix.
+- README rebuilt: hero image (`docs/assets/render.py` rebuilds it from the log numbers), session
+  walkthrough, and a calibration run on five public Python backends.
+
+### Fixed
+- `dbro-scan` S01 no longer flags `ax.text()` and other non-SQL `.text()` calls, or arithmetic
+  (`a + b`) passed as the first argument.
+- `dbro-scan` Q01/Q08 no longer treat `while` batch/keyset loops as N+1 (one query per batch).
+- `dbro-scan` S03 skips names and values that only mention a secret (`*_HEADER`, `*_MODEL`,
+  `*_COOKIE_NAME`, masks like `'****'`, dotted paths, `{placeholders}`).
+
 - `references/ai-backend-mistakes.md`: 100 backend/database mistakes AI assistants ship, in 10
   groups, each with Detect / Fix / Prove, plus cited evidence (Pearce et al. 2022, Perry et al.
   2023, Spracklen et al. 2025, CodeRabbit 2025). No invented frequency ranking.
