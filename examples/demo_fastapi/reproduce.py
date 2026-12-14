@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the three scenarios (before/after, one change each) and write logs.
+"""Run the demo scenarios (before/after, one change each) and write logs.
 
 Usage:
   DATABASE_URL=sqlite:///demo.db python reproduce.py --backend sqlite
@@ -100,6 +100,56 @@ def scenario_nplus1(client, engine, n: int, warmup: int) -> dict:
     return {
         "name": "nplus1_selectinload",
         "change": "lazy posts -> selectinload",
+        "queries_before": q_before,
+        "queries_after": q_after,
+        "baseline": st_before,
+        "candidate": st_after,
+        "equality_hash_match": equal,
+        "hash": body_a.get("hash"),
+    }
+
+
+def scenario_dashboard(client, engine, n: int, warmup: int, limit: int = 100) -> dict:
+    """One screen with three lazy relationships per row (author, comments, tags).
+
+    Same shape as a real-world screen with three N+1 loops: 1 + 3N queries before,
+    a constant handful after. One change: the loader strategy.
+    """
+    from app.db import get_session
+    from app.main import _dashboard_payload, _dashboard_query
+    from app.models import Post
+    from sqlalchemy.orm import joinedload, selectinload
+
+    def _count(eager: bool) -> int:
+        db = get_session(engine)
+        try:
+            with count_queries(engine) as qc:
+                stmt = _dashboard_query(limit)
+                if eager:
+                    stmt = stmt.options(
+                        joinedload(Post.author),
+                        selectinload(Post.comments),
+                        selectinload(Post.tags),
+                    )
+                _dashboard_payload(db.scalars(stmt).unique().all())
+            return qc.total
+        finally:
+            db.close()
+
+    q_before = _count(eager=False)
+    q_after = _count(eager=True)
+
+    st_before, body_b = _run_http_scenario(
+        client, "GET", f"/dashboard/nplus1?limit={limit}", n, warmup
+    )
+    st_after, body_a = _run_http_scenario(
+        client, "GET", f"/dashboard/eager?limit={limit}", n, warmup
+    )
+    equal = body_b.get("hash") == body_a.get("hash")
+    return {
+        "name": "dashboard_3x_nplus1",
+        "change": "lazy author/comments/tags -> joinedload + selectinload x2",
+        "rows": limit,
         "queries_before": q_before,
         "queries_after": q_after,
         "baseline": st_before,
@@ -278,6 +328,7 @@ def main(argv=None):
 
     results = []
     results.append(scenario_nplus1(client, engine, args.n, args.warmup))
+    results.append(scenario_dashboard(client, engine, args.n, args.warmup))
     results.append(
         scenario_missing_index(client, engine, args.database_url, args.n, args.warmup)
     )

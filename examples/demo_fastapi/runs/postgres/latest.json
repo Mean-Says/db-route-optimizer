@@ -1,0 +1,267 @@
+{
+  "environment": {
+    "timestamp": "2026-12-14T07:11:13.150755+00:00",
+    "git_sha": "9cbd0429681f41510908c2bbad6514b4b132eec7",
+    "backend": "postgres",
+    "python": "3.14.0",
+    "platform": "macOS-26.3.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "processor": "arm",
+    "seed": {
+      "seed": 42,
+      "counts": {
+        "users": 200,
+        "posts_per_user": 5,
+        "products": 5000,
+        "categories": 20,
+        "comments_per_post": 3,
+        "tags": 10,
+        "tags_per_post": 2,
+        "posts": 1000,
+        "comments": 3000,
+        "post_tags": 2000
+      },
+      "database": "127.0.0.1:5432/dbro",
+      "seed_seconds": 0.505,
+      "fingerprint": "fd8ddb185765",
+      "notes": "counts: users=200, posts=1000, products=5000, categories=20, comments=3000, tags=10, post_tags=2000; measured seed_seconds\u22480.17 on Linux/Python 3.12 (see runs/*/latest.json)."
+    }
+  },
+  "n": 30,
+  "warmup": 5,
+  "results": [
+    {
+      "name": "nplus1_selectinload",
+      "change": "lazy posts -> selectinload",
+      "queries_before": 51,
+      "queries_after": 2,
+      "baseline": {
+        "n": 30,
+        "min_ms": 17.77,
+        "mean_ms": 26.74,
+        "median_ms": 21.79,
+        "p95_ms": 58.31,
+        "max_ms": 72.91,
+        "stdev_ms": 13.22
+      },
+      "candidate": {
+        "n": 30,
+        "min_ms": 4.91,
+        "mean_ms": 9.31,
+        "median_ms": 8.81,
+        "p95_ms": 14.3,
+        "max_ms": 15.56,
+        "stdev_ms": 2.64
+      },
+      "equality_hash_match": true,
+      "hash": "9d18770c8be7adde7524ba16557e25ba739060c85bad2b95230ca72d39cf40ca",
+      "comparison": {
+        "improvement_pct": 59.57,
+        "speedup": 2.47
+      }
+    },
+    {
+      "name": "dashboard_3x_nplus1",
+      "change": "lazy author/comments/tags -> joinedload + selectinload x2",
+      "rows": 100,
+      "queries_before": 221,
+      "queries_after": 3,
+      "baseline": {
+        "n": 30,
+        "min_ms": 55.27,
+        "mean_ms": 81.93,
+        "median_ms": 71.49,
+        "p95_ms": 142.68,
+        "max_ms": 154.02,
+        "stdev_ms": 28.45
+      },
+      "candidate": {
+        "n": 30,
+        "min_ms": 7.12,
+        "mean_ms": 12.26,
+        "median_ms": 10.88,
+        "p95_ms": 23.21,
+        "max_ms": 24.41,
+        "stdev_ms": 4.52
+      },
+      "equality_hash_match": true,
+      "hash": "6bea1be7bc5a23b72e08cc38b88daf4c239acd01ccf63c6892b28898f30d16eb",
+      "comparison": {
+        "improvement_pct": 84.78,
+        "speedup": 6.57
+      }
+    },
+    {
+      "name": "missing_index_category_name",
+      "change": "CREATE INDEX on products(category, name)",
+      "baseline": {
+        "n": 30,
+        "min_ms": 3.05,
+        "mean_ms": 5.58,
+        "median_ms": 4.5,
+        "p95_ms": 11.5,
+        "max_ms": 20.91,
+        "stdev_ms": 3.63
+      },
+      "candidate": {
+        "n": 30,
+        "min_ms": 2.81,
+        "mean_ms": 3.4,
+        "median_ms": 3.14,
+        "p95_ms": 4.52,
+        "max_ms": 5.68,
+        "stdev_ms": 0.63
+      },
+      "equality_hash_match": true,
+      "hash": "dc3c9991beedfb1fc34af1e5678e5babdd8efaf3ebbad173fcfbafcf80fc9961",
+      "suggest_index_verified": {
+        "database": "postgresql://dbro:***@127.0.0.1:5432/dbro",
+        "dialect": "postgresql",
+        "analyze": true,
+        "local": true,
+        "sql": "SELECT id, category, name, price_cents FROM products WHERE category = 'cat-01' ORDER BY name LIMIT 100",
+        "plan": [
+          {
+            "Plan": {
+              "Node Type": "Limit",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 183.05,
+              "Total Cost": 183.3,
+              "Plan Rows": 100,
+              "Plan Width": 29,
+              "Actual Startup Time": 0.403,
+              "Actual Total Time": 0.41,
+              "Actual Rows": 100,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 114,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Sort",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Startup Cost": 183.05,
+                  "Total Cost": 183.68,
+                  "Plan Rows": 250,
+                  "Plan Width": 29,
+                  "Actual Startup Time": 0.403,
+                  "Actual Total Time": 0.405,
+                  "Actual Rows": 100,
+                  "Actual Loops": 1,
+                  "Sort Key": [
+                    "name"
+                  ],
+                  "Sort Method": "top-N heapsort",
+                  "Sort Space Used": 32,
+                  "Sort Space Type": "Memory",
+                  "Shared Hit Blocks": 114,
+                  "Shared Read Blocks": 0,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0,
+                  "Plans": [
+                    {
+                      "Node Type": "Seq Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": false,
+                      "Async Capable": false,
+                      "Relation Name": "products",
+                      "Alias": "products",
+                      "Startup Cost": 0.0,
+                      "Total Cost": 173.5,
+                      "Plan Rows": 250,
+                      "Plan Width": 29,
+                      "Actual Startup Time": 0.041,
+                      "Actual Total Time": 0.249,
+                      "Actual Rows": 250,
+                      "Actual Loops": 1,
+                      "Filter": "((category)::text = 'cat-01'::text)",
+                      "Rows Removed by Filter": 4750,
+                      "Shared Hit Blocks": 111,
+                      "Shared Read Blocks": 0,
+                      "Shared Dirtied Blocks": 0,
+                      "Shared Written Blocks": 0,
+                      "Local Hit Blocks": 0,
+                      "Local Read Blocks": 0,
+                      "Local Dirtied Blocks": 0,
+                      "Local Written Blocks": 0,
+                      "Temp Read Blocks": 0,
+                      "Temp Written Blocks": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "Planning": {
+              "Shared Hit Blocks": 54,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            },
+            "Planning Time": 0.16,
+            "Triggers": [],
+            "Execution Time": 0.419
+          }
+        ],
+        "suggestions": []
+      },
+      "comparison": {
+        "improvement_pct": 30.22,
+        "speedup": 1.43
+      }
+    },
+    {
+      "name": "batch_insert",
+      "change": "commit-per-row -> single-transaction bulk insert",
+      "rows": 200,
+      "baseline": {
+        "n": 30,
+        "min_ms": 107.51,
+        "mean_ms": 167.6,
+        "median_ms": 152.92,
+        "p95_ms": 251.35,
+        "max_ms": 266.09,
+        "stdev_ms": 44.52
+      },
+      "candidate": {
+        "n": 30,
+        "min_ms": 9.23,
+        "mean_ms": 18.0,
+        "median_ms": 12.36,
+        "p95_ms": 38.11,
+        "max_ms": 88.08,
+        "stdev_ms": 15.13
+      },
+      "rows_per_s_before_median": 1307.9,
+      "rows_per_s_after_median": 16181.2,
+      "equality_rowcount_match": true,
+      "checksum_before": "0ae90cbaa4b3cfd6181e952c81d863f4a7eda90860d34701b0d39124d5e29a33",
+      "checksum_after": "7b94c2ea4ee13a330afb0472d05346276ff008fe91f0c299b4e4f9db9bb76d6b",
+      "comparison": {
+        "improvement_pct": 91.92,
+        "speedup": 12.37
+      }
+    }
+  ]
+}
