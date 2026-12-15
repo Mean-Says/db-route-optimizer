@@ -5,8 +5,8 @@ description: >-
   proves N+1 with deterministic query counting, and quantifies every fix by benchmarking
   before vs after (% improvement + Nx speedup) into an optimization log. The method and
   references cover any relational DB (and MongoDB), ORM and web framework (SQLAlchemy, Django, Prisma,
-  TypeORM, ActiveRecord; FastAPI, Express, Rails); the bundled scripts are Python-first
-  (SQLAlchemy on PostgreSQL/SQLite). Use when the
+  TypeORM, ActiveRecord; FastAPI, Express, Rails), with bundled query counters for each of those
+  ORMs. Use when the
   user wants to optimize or speed up a slow query or endpoint, fix N+1 queries, add missing
   indexes, reduce latency, profile a route, count queries, or benchmark before/after
   performance, or wants AI-generated backend/database code reviewed for the common mistakes
@@ -42,9 +42,11 @@ Never block on tooling. Pick the strongest option available and say which one yo
 - **Database:** an existing local/dev database or a sanitized copy > a container (Docker or Podman)
   > SQLite with the same schema. Any SQLAlchemy URL works for counting and EXPLAIN. If there is no
   database at all, do the static sweep and say that measurements are still pending.
-- **Counting queries:** `dbro-querycount` / `scripts/querycount.py` for SQLAlchemy; otherwise the
-  stack's own hook from `references/query-counting.md` (Django `assertNumQueries`, Rails/Bullet,
-  Prisma query events, TypeORM/Sequelize/Knex logging, pymongo command listeners), or the DB log (`log_statement`,
+- **Counting queries:** shipped counters with one API and one failure message: SQLAlchemy
+  (`dbro-querycount`, `scripts/querycount.py`), Django (`db_route_optimizer.django_querycount`),
+  Prisma/TypeORM/Knex (`js/`, npm `dbro-querycount`), ActiveRecord (`ruby/dbro_querycount.rb`).
+  Otherwise the stack's own hook from `references/query-counting.md` (Sequelize logging, pymongo
+  command listeners), or the DB log (`log_statement`,
   `pg_stat_statements`).
 - **Timing:** `dbro-bench` (stdlib only) > `hey`/`wrk`/`ab` > `time curl ...` repeated with the
   median. Same n, warmup and target on both sides.
@@ -75,12 +77,16 @@ lazy-loaded N+1 is invisible to it, so count queries too. Report findings by ID 
 
 Pick the technique that fits — see `references/db-optimization.md` ("Find the hotspot"):
 - **Count queries** (the rigorous N+1 test): run the suspect path through a query counter.
-  `1 + N` over a list = N+1. `scripts/querycount.py` (SQLAlchemy) + per-stack snippets in
-  `references/query-counting.md` (Django/Prisma/TypeORM/ActiveRecord/raw).
+  `1 + N` over a list = N+1. Counters for SQLAlchemy, Django, Prisma, TypeORM, Knex and
+  ActiveRecord; `examples/orms/` shows the same screen measured in each (how the counts differ).
 - **Read the plan**: `scripts/explain_query.py "<SQL>"` (Postgres/MySQL/SQLite). `Seq Scan`/full
   scan under a filter on a big table = missing index.
 - **Grep** for the shape: a query inside a `for`/`map`/`.each`, ORM relation access in a loop,
   reads with no limit, blocking calls in async handlers.
+- **Grep and dbro-scan miss what fires from properties, serializers and templates** (a
+  `num_voters` property, a `datasource_name` computed field, `{{ obj.author.name }}`). For list
+  endpoints, count at two sizes (5 and 50 items) and trace the repeated statement
+  (`count_queries(..., trace=True)`); see `references/hunting-n-plus-1.md`.
 
 Top suspects, in order: N+1 queries · queries inside a loop · missing index · unbounded reads ·
 blocking calls on the event loop · FTS without the right index.
@@ -136,6 +142,14 @@ record the query-count drop — it's the cleanest before/after when wall-time is
   `--compare`, logs % improvement and Nx speedup to a markdown table. `--sleep` (rate limits),
   `--insecure` (TLS), `--metric`.
 - `scripts/querycount.py` — deterministic query counter + N+1 guard (SQLAlchemy; self-test runnable).
+- `db_route_optimizer/django_querycount.py`, `js/`, `ruby/dbro_querycount.rb` — the same counter for
+  Django, Prisma/TypeORM/Knex and ActiveRecord.
+- `examples/orms/` — one screen in five ORMs, before/after counts and timings, identical JSON.
+- `references/hunting-n-plus-1.md` — finding N+1 in a codebase you did not write: seed two
+  sizes, count every endpoint, trace the repeated statement (`count_queries(..., trace=True)`),
+  the four causes (relationship per row, deferred column, count per row, per-row recomputation),
+  proving the response is unchanged, and contributing the fix upstream.
+- `examples/demo_fastapi/concurrency.py` — N+1 vs eager under concurrent load with a real pool.
 - `scripts/explain_query.py` — `EXPLAIN [ANALYZE]` for a query, dialect-aware (PG/MySQL/SQLite).
 - `scripts/scan.py` (`dbro-scan`) — static sweep of Python code for catalog rules (stdlib `ast`,
   no dependencies). `--format json`, `--fail-on`, `--select/--ignore`, `# dbro: ignore[ID]`.

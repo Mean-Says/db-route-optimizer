@@ -4,13 +4,15 @@ Don't guess N+1 from grep — count the queries a code path emits. `1 + N` over 
 This is what makes detection rigorous (the approach behind nplusone, pytest-capquery,
 Django's `assertNumQueries`). Then lock it with an assertion so regressions fail CI.
 
-`scripts/querycount.py` is a ready SQLAlchemy implementation + pytest guard. Per-stack below.
+Shipped counters, all with the same `assert_max` message: SQLAlchemy and Django (Python package),
+Prisma/TypeORM/Knex (`js/`), ActiveRecord (`ruby/`). The same screen measured in all five ORMs is in
+`examples/orms/`. Per-stack below.
 
 ## Table of contents
 - [Python — SQLAlchemy](#python--sqlalchemy)
 - [Python — Django](#python--django)
 - [Node — Prisma](#node--prisma)
-- [Node — TypeORM / Sequelize / Knex](#node--typeorm--sequelize--knex)
+- [Node — TypeORM / Knex / Sequelize](#node--typeorm--knex--sequelize)
 - [Ruby — ActiveRecord](#ruby--activerecord)
 - [MongoDB — pymongo / Motor / Mongoose](#mongodb--pymongo--motor--mongoose)
 - [Raw drivers / any language](#raw-drivers--any-language)
@@ -27,39 +29,65 @@ qc.assert_max(5)                        # raises with the duplicated-statement f
 ```
 Library: `nplusone` (runtime warnings). Mechanism: `before_cursor_execute` event.
 
-## Python — Django
+### Diagnosis helpers (SQLAlchemy and Django)
 ```python
-from django.test.utils import CaptureQueriesContext
-from django.db import connection
-with CaptureQueriesContext(connection) as ctx:
-    client.get("/users")
-assert len(ctx) <= 5, [q["sql"] for q in ctx.captured_queries]
-# or in a TestCase:  with self.assertNumQueries(5): ...
+with count_queries(engine, trace=True) as qc:   # records the line of your code per statement
+    handler()
+print(qc.repeated())
+# ['100x SELECT tags.id ... [relationship loaded per row: eager load it ...] <- app/main.py:68 in payload']
+
+from db_route_optimizer.querycount import assert_no_growth
+assert_no_growth(lambda n: count_for(n), sizes=(5, 50))   # fails when the count follows n
 ```
+`repeated()` also flags a **deferred column** (`SELECT t.col FROM t WHERE t.id = ?`): a property
+reads a column the list query left out. The method for a codebase you did not write is in
+`hunting-n-plus-1.md`.
+
+## Python — Django
+Shipped: `db_route_optimizer/django_querycount.py`, same API as the SQLAlchemy counter.
+```python
+from db_route_optimizer.django_querycount import count_queries
+with count_queries() as qc:             # default alias; count_queries("replica") or a list
+    client.get("/dashboard/")
+qc.assert_max(5)
+```
+Mechanism: `connection.execute_wrapper` (works with DEBUG=False). Built in alternatives:
+`self.assertNumQueries(5)` in a TestCase, or `CaptureQueriesContext(connection)`.
 Library: `nplusone`, `django-debug-toolbar` (dev), `django-zen-queries`.
+Typical fix: `select_related` for FK/one-to-one, `prefetch_related` for collections and M2M.
+Django has no identity map: a repeated FK costs a query per row, not per distinct object.
 
 ## Node — Prisma
+Shipped: `js/` (npm package `dbro-querycount`).
 ```ts
-let count = 0;
-prisma.$on("query", () => { count++; });
-await handler();
-if (count > 5) throw new Error(`N+1? ${count} queries`);
+import { trackPrisma } from "dbro-querycount";
+const prisma = new PrismaClient({ adapter, log: [{ emit: "event", level: "query" }] });
+const tracker = trackPrisma(prisma);
+const qc = await tracker.count(() => loadDashboard());
+qc.assertMax(5);
 ```
-Set `log: [{ emit: "event", level: "query" }]` on `new PrismaClient(...)`.
+Prisma has no lazy loading: its N+1 is a `findUnique`/`count`/`findMany` per item in a loop.
+Fix with `include` / `select` / `_count` on the list query. `Promise.all` over the loop is faster
+(Prisma batches same-tick `findUnique`), but still N queries and N pool connections.
 
-## Node — TypeORM / Sequelize / Knex
-- **TypeORM**: `logging: true` + count `logger.logQuery` calls, or wrap `DataSource.query`.
-- **Sequelize**: pass `benchmark: true` and a `logging: (sql, ms) => count++` hook.
-- **Knex**: `knex.on("query", () => count++)`.
+## Node — TypeORM / Knex / Sequelize
+- **TypeORM**: `trackTypeorm(dataSource)` wraps `dataSource.logger.logQuery`. N+1 comes from
+  lazy relations (`await post.author`) or a `findOne` per item; fix with `relations` on `find`
+  or `leftJoinAndSelect`. With `take` + joined collections TypeORM runs 2 queries and the join
+  multiplies rows (comments × tags per post).
+- **Knex / Objection**: `trackKnex(knex)` listens to `knex.on("query")`.
+- **Sequelize**: no shipped helper; `logging: (sql) => tracker.record(sql)` with
+  `createTracker()` from the same package.
 
 ## Ruby — ActiveRecord
+Shipped: `ruby/dbro_querycount.rb` (copy it into `test/support/`).
 ```ruby
-count = 0
-callback = ->(*, payload) { count += 1 unless payload[:name] == "SCHEMA" }
-ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { get "/users" }
-assert count <= 5
+qc = DbroQuerycount.count { get "/dashboard" }
+qc.assert_max(5)
+# or: DbroQuerycount.count(max: 5) { ... }
 ```
-Gem: `bullet` (flags N+1 + unused eager loads in dev/test).
+Leaves out SCHEMA, TRANSACTION and query-cache hits. Fix with `includes` / `preload` /
+`eager_load`. Gem: `bullet` (flags N+1 and unused eager loads in dev/test).
 
 ## MongoDB — pymongo / Motor / Mongoose
 Not relational, same N+1: a `count_documents` / `find_one` per item of a list. pymongo has a

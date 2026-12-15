@@ -48,3 +48,37 @@ Notes:
   + 100 tags = 221 lazy queries; 3 with joinedload + selectinload x2.
 - `missing_index_category_name` on SQLite at 5k rows is noise (0.93x in one run, 1.35x in the
   other). On Postgres it was 1.30x and 1.43x.
+
+---
+
+## Under load: dashboard N+1 vs eager with a pool of 10 (2026-12-15)
+
+`concurrency.py`, SQLAlchemy, Postgres 16 in Docker, pool_size=10, max_overflow=0, 200 requests per
+cell, limit=100. macOS on Apple Silicon, Python 3.14. Two runs each; raw JSON in `runs/concurrency/`.
+
+Direct to Postgres (one query round trip, median: 0.12–0.13 ms)
+
+| c | N+1 req/s | N+1 p95 | N+1 pool wait p95 | eager req/s | eager p95 | eager pool wait p95 |
+|---|---|---|---|---|---|---|
+| 1 | 20.2 · 19.7 | 54.4 · 56.9 ms | 0.02 ms | 96.7 · 111.7 | 18.3 · 15.9 ms | 0.05 ms |
+| 8 | 29.9 · 29.8 | 310.3 · 297.6 ms | 0.03 ms | 257.3 · 270.6 | 46.8 · 40.5 ms | 0.02 ms |
+| 32 | 29.0 · 28.8 | 6651 · 6660 ms | 6307 · 6295 ms | 269.0 · 257.8 | 665 · 699 ms | 631 · 661 ms |
+
+Through toxiproxy with a 1 ms latency toxic (one query round trip, median, measured: 3.50–3.91 ms)
+
+| c | N+1 req/s | N+1 p95 | N+1 pool wait p95 | eager req/s | eager p95 | eager pool wait p95 |
+|---|---|---|---|---|---|---|
+| 1 | 1.1 · 1.1 | 976 · 1049 ms | 0.08 ms | 24.7 · 29.4 | 47.8 · 46.8 ms | 0.08 ms |
+| 8 | 15.5 · 15.2 | 541 · 551 ms | 0.03–0.05 ms | 258.7 · 235.8 | 43.3 · 47.0 ms | 0.02 ms |
+| 32 | 22.1 · 17.4 | 8577 · 10979 ms | 8125 · 10387 ms | 259.9 · 229.9 | 746 · 834 ms | 711 · 802 ms |
+
+Reading: N+1 throughput stops near 30 req/s (direct) because each request holds a connection
+for 221 round trips; at 32 concurrent requests almost all of its p95 is waiting for the pool. The
+toxic adds ~1 ms per chunk, and a Postgres reply is several chunks, so the measured round trip is the
+number to quote, not the toxic setting.
+
+## Five ORMs, same screen (2026-12-15)
+
+See `examples/orms/README.md`. Postgres 16, n=30, two runs each, identical JSON in all runs
+(sha256 6bea1be7bc5a…). Queries at limit=100, before → after: SQLAlchemy 221 → 3, Django 301 → 3,
+Prisma 401 → 4, TypeORM 301 → 2, ActiveRecord 301 → 5.

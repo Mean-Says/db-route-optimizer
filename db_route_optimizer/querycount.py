@@ -23,9 +23,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import re
 import sys
+import traceback
 from collections import Counter
+from collections.abc import Callable
 
 from db_route_optimizer.i18n import add_lang_arg, set_lang, t
 
@@ -44,15 +47,17 @@ class QueryCounter:
         self.by_type: dict[str, int] = {}
         self.statements: list[str] = []
         self.params: list[object] = []
+        self.origins: list[str | None] = []
         self._dup_keys: list[str] = []
 
-    def _record(self, sql: str, parameters=None):
+    def _record(self, sql: str, parameters=None, origin: str | None = None):
         self.total += 1
         m = re.match(r"\s*(\w+)", sql or "")
         verb = (m.group(1) if m else "OTHER").upper()
         self.by_type[verb] = self.by_type.get(verb, 0) + 1
         self.statements.append(sql)
         self.params.append(parameters)
+        self.origins.append(origin)
         self._dup_keys.append(_dup_key(sql, parameters))
 
     def duplicates(self) -> list[tuple[int, str]]:
@@ -70,9 +75,18 @@ class QueryCounter:
             out.append((count, _short_sql(sql)))
         return out
 
+    def repeated(self, top: int = 2) -> list[str]:
+        """The statements that repeat with only values changing: the N+1 fingerprint.
+
+        Each entry says how many times, the SQL, what kind of repeat it looks like
+        (a deferred column, a lazy relationship) and, with ``trace=True``, the line
+        of your code that fired it.
+        """
+        return _top_duplicates(self.statements, top=top, origins=self.origins)
+
     def assert_max(self, n: int):
         if self.total > n:
-            dupes = _top_duplicates(self.statements)
+            dupes = self.repeated()
             hint = f" likely N+1: {dupes}" if dupes else ""
             raise QueryBudgetExceeded(f"expected <= {n} queries, got {self.total}.{hint}")
 
@@ -116,14 +130,82 @@ def _dup_key(sql: str, parameters) -> str:
     return f"{norm}||{param_repr}"
 
 
-def _top_duplicates(statements, top=2):
+# SELECT t.col AS t_col FROM t WHERE t.id = ?  -> one column of a row already loaded
+_DEFERRED_COLUMN = re.compile(
+    r"^SELECT (\w+)\.(\w+)(?: AS \w+)? FROM (\w+) WHERE \3\.id = \?$", re.I
+)
+# SELECT ... FROM t WHERE ? = t.fk / t.fk = ? / t.id = ?  -> a relationship loaded per row
+_LAZY_LOAD = re.compile(r"\bWHERE (\? = \w+\.\w+|\w+\.\w+ = \?)( AND .*)?$", re.I)
+
+
+def _classify(normalized_sql: str) -> str:
+    m = _DEFERRED_COLUMN.match(normalized_sql)
+    if m:
+        return (
+            f"deferred column {m.group(3)}.{m.group(2)}: a property reads a column the "
+            "list query did not load; add it to load_only / the selected columns"
+        )
+    if _LAZY_LOAD.search(normalized_sql):
+        return "relationship loaded per row: eager load it (selectinload/joinedload, select_related/prefetch_related)"
+    return ""
+
+
+def _top_duplicates(statements, top=2, origins=None):
     """Repeated near-identical statements are the N+1 fingerprint."""
     norm: dict[str, int] = {}
-    for s in statements:
-        key = re.sub(r"\d+", "?", re.sub(r"\s+", " ", (s or "").strip()))[:120]
+    first_origin: dict[str, str] = {}
+    for i, s in enumerate(statements):
+        key = re.sub(r"\d+", "?", re.sub(r"\s+", " ", (s or "").strip()))
         norm[key] = norm.get(key, 0) + 1
+        if origins and origins[i] and key not in first_origin:
+            first_origin[key] = origins[i]
     repeated = sorted(((c, k) for k, c in norm.items() if c > 1), reverse=True)[:top]
-    return [f"{c}x {k}" for c, k in repeated]
+    out = []
+    for c, k in repeated:
+        line = f"{c}x {k[:120]}"
+        kind = _classify(k)
+        if kind:
+            line += f" [{kind}]"
+        if k in first_origin:
+            line += f" <- {first_origin[k]}"
+        out.append(line)
+    return out
+
+
+_SKIP_FRAMES = (
+    os.sep + "site-packages" + os.sep,
+    os.sep + "dist-packages" + os.sep,
+    os.path.dirname(os.path.abspath(__file__)),
+    os.path.dirname(os.path.abspath(contextlib.__file__)),
+    "<frozen ",
+)
+
+
+def _origin() -> str | None:
+    """The innermost frame of the caller's own code: libraries and the stdlib are skipped."""
+    for frame in reversed(traceback.extract_stack()[:-2]):
+        if not any(part in frame.filename for part in _SKIP_FRAMES):
+            return f"{os.path.relpath(frame.filename)}:{frame.lineno} in {frame.name}"
+    return None
+
+
+def assert_no_growth(
+    count_at: Callable[[int], int], sizes: tuple[int, int] = (5, 50), slack: int = 0
+) -> dict[int, int]:
+    """Fail when the number of queries grows with the size of the data.
+
+    ``count_at(n)`` seeds (or selects) n items, runs the code path and returns how many
+    queries it made, for example ``qc.total`` from ``count_queries``. A constant count is
+    the fix; a count that follows n is N+1, whatever the absolute number.
+    """
+    small, large = sizes
+    counts = {small: count_at(small), large: count_at(large)}
+    if counts[large] > counts[small] + slack:
+        raise QueryBudgetExceeded(
+            f"queries grow with the data: {counts[small]} at n={small}, "
+            f"{counts[large]} at n={large}. likely N+1"
+        )
+    return counts
 
 
 def _require_sqlalchemy():
@@ -136,7 +218,13 @@ def _require_sqlalchemy():
 
 
 @contextlib.contextmanager
-def count_queries(target, *, max_queries: int | None = None, raise_on_duplicate: bool = False):
+def count_queries(
+    target,
+    *,
+    max_queries: int | None = None,
+    raise_on_duplicate: bool = False,
+    trace: bool = False,
+):
     """Count queries emitted while inside the block.
 
     `target` is a SQLAlchemy Engine, AsyncEngine, or anything with a `.sync_engine`
@@ -145,6 +233,8 @@ def count_queries(target, *, max_queries: int | None = None, raise_on_duplicate:
     If `max_queries` is set, raises QueryBudgetExceeded on exit when exceeded.
     If `raise_on_duplicate` is True, raises DuplicateQueriesError when any
     (SQL+params) group appears more than once.
+    If `trace` is True, each statement records the line of your code that fired it,
+    and `repeated()` / `assert_max` name it. Slower; use it to diagnose, not in CI.
     """
     _require_sqlalchemy()
     from sqlalchemy import event
@@ -153,7 +243,7 @@ def count_queries(target, *, max_queries: int | None = None, raise_on_duplicate:
     counter = QueryCounter()
 
     def _before(conn, cursor, statement, parameters, context, executemany):
-        counter._record(statement, parameters)
+        counter._record(statement, parameters, _origin() if trace else None)
 
     event.listen(engine, "before_cursor_execute", _before)
     try:
