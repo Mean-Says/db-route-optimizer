@@ -4,16 +4,15 @@ description: >-
   Identifies and fixes performance bottlenecks in database queries and API routes/endpoints,
   proves N+1 with deterministic query counting, and quantifies every fix by benchmarking
   before vs after (% improvement + Nx speedup) into an optimization log. The method and
-  references cover any relational DB, ORM and web framework (SQLAlchemy, Django, Prisma,
+  references cover any relational DB (and MongoDB), ORM and web framework (SQLAlchemy, Django, Prisma,
   TypeORM, ActiveRecord; FastAPI, Express, Rails); the bundled scripts are Python-first
   (SQLAlchemy on PostgreSQL/SQLite). Use when the
   user wants to optimize or speed up a slow query or endpoint, fix N+1 queries, add missing
   indexes, reduce latency, profile a route, count queries, or benchmark before/after
   performance, or wants AI-generated backend/database code reviewed for the common mistakes
   (N+1, missing indexes, SQL injection, races, unsafe migrations, missing timeouts). Triggers:
-  "optimize this query/route", "it's slow", "make it faster", "N+1", "review this backend code",
-  "missing index", "count the queries", "compare speed before and after", "how many times
-  faster", "% improvement", "endpoint latency".
+  "optimize this query/route", "it's slow", "N+1", "review this backend code",
+  "missing index", "count the queries", "before and after", "how many times faster".
 ---
 
 # DB & Route Optimizer
@@ -45,7 +44,7 @@ Never block on tooling. Pick the strongest option available and say which one yo
   database at all, do the static sweep and say that measurements are still pending.
 - **Counting queries:** `dbro-querycount` / `scripts/querycount.py` for SQLAlchemy; otherwise the
   stack's own hook from `references/query-counting.md` (Django `assertNumQueries`, Rails/Bullet,
-  Prisma query events, TypeORM/Sequelize/Knex logging), or the DB log (`log_statement`,
+  Prisma query events, TypeORM/Sequelize/Knex logging, pymongo command listeners), or the DB log (`log_statement`,
   `pg_stat_statements`).
 - **Timing:** `dbro-bench` (stdlib only) > `hey`/`wrk`/`ab` > `time curl ...` repeated with the
   median. Same n, warmup and target on both sides.

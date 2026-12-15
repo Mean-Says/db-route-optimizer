@@ -1,0 +1,12 @@
+{
+  "name": "db-route-optimizer",
+  "version": "0.1.0",
+  "description": "Find N+1 queries, slow routes and the 100 backend mistakes AI assistants ship, fix them, and prove each fix with a reproducible before/after number.",
+  "author": { "name": "Rafael Moreno", "url": "https://rafaelmoreno.info" },
+  "homepage": "https://github.com/Mean-Says/db-route-optimizer",
+  "repository": "https://github.com/Mean-Says/db-route-optimizer",
+  "license": "MIT",
+  "keywords": ["n+1", "database", "performance", "sqlalchemy", "django", "postgres", "benchmark", "code-review"],
+  "icon": "./.claude-plugin/icon.png",
+  "skills": "./"
+}
