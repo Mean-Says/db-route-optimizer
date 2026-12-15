@@ -1,0 +1,24 @@
+{
+  "name": "dbro-querycount",
+  "version": "0.1.0",
+  "description": "Count the SQL a code path sends (Prisma, TypeORM, Knex, any driver) and fail tests on N+1.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "engines": { "node": ">=18" },
+  "repository": { "type": "git", "url": "git+https://github.com/Mean-Says/db-route-optimizer.git", "directory": "js" },
+  "keywords": ["n+1", "prisma", "typeorm", "knex", "query count", "performance", "testing"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}

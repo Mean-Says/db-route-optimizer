@@ -1,0 +1,13 @@
+{
+  "name": "dbro-demo-typeorm",
+  "private": true,
+  "type": "module",
+  "scripts": { "dashboard": "tsx dashboard.ts" },
+  "dependencies": {
+    "dbro-querycount": "file:../../../js",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^1.1.4"
+  },
+  "devDependencies": { "tsx": "^4.20.0", "typescript": "^5.9.0" }
+}

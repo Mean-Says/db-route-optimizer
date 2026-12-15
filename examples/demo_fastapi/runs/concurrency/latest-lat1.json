@@ -1,0 +1,64 @@
+{
+  "timestamp": "20261215T012512Z",
+  "python": "3.14.0",
+  "platform": "macOS-26.3.1-arm64-arm-64bit-Mach-O",
+  "pool_size": 10,
+  "latency_ms_added": 1,
+  "query_rtt_median_ms": 3.914,
+  "results": [
+    {
+      "variant": "nplus1",
+      "concurrency": 1,
+      "requests": 200,
+      "throughput_rps": 1.1,
+      "p50_ms": 950.99,
+      "p95_ms": 1049.34,
+      "pool_wait_p95_ms": 0.08
+    },
+    {
+      "variant": "eager",
+      "concurrency": 1,
+      "requests": 200,
+      "throughput_rps": 29.4,
+      "p50_ms": 35.26,
+      "p95_ms": 46.83,
+      "pool_wait_p95_ms": 0.08
+    },
+    {
+      "variant": "nplus1",
+      "concurrency": 8,
+      "requests": 200,
+      "throughput_rps": 15.2,
+      "p50_ms": 519.72,
+      "p95_ms": 550.77,
+      "pool_wait_p95_ms": 0.05
+    },
+    {
+      "variant": "eager",
+      "concurrency": 8,
+      "requests": 200,
+      "throughput_rps": 235.8,
+      "p50_ms": 32.36,
+      "p95_ms": 46.96,
+      "pool_wait_p95_ms": 0.02
+    },
+    {
+      "variant": "nplus1",
+      "concurrency": 32,
+      "requests": 200,
+      "throughput_rps": 17.4,
+      "p50_ms": 559.6,
+      "p95_ms": 10978.98,
+      "pool_wait_p95_ms": 10386.71
+    },
+    {
+      "variant": "eager",
+      "concurrency": 32,
+      "requests": 200,
+      "throughput_rps": 229.9,
+      "p50_ms": 41.93,
+      "p95_ms": 833.7,
+      "pool_wait_p95_ms": 802.31
+    }
+  ]
+}

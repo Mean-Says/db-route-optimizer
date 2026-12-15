@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Query counters beyond SQLAlchemy, all with the same `assert_max` failure message:
+  Django (`db_route_optimizer.django_querycount`), Prisma/TypeORM/Knex (`js/`, npm
+  `dbro-querycount`, TypeScript), ActiveRecord (`ruby/dbro_querycount.rb`). Each has tests in CI.
+- `examples/orms/`: the demo dashboard in SQLAlchemy, Django, Prisma, TypeORM and ActiveRecord on
+  the same Postgres and seed; `check_results.py` checks counts and identical JSON (CI job `orms`).
+- `examples/demo_fastapi/concurrency.py`: N+1 vs eager under concurrent load with a real pool,
+  optional toxiproxy latency, measured round trip; results in `optimization_log.md`.
+- `count_queries(..., trace=True)` (SQLAlchemy and Django) records the line of your code behind
+  each statement; `QueryCounter.repeated()` and the `assert_max` message name it and classify the
+  repeat (deferred column, relationship loaded per row).
+- `assert_no_growth(count_at, sizes=(5, 50))`: fails when the query count follows the data size.
+- `references/hunting-n-plus-1.md`: finding N+1 in a codebase you did not write (two sizes,
+  every endpoint, trace, the four causes, proving the response unchanged, contributing upstream).
+- `dbro-scan` C03 treats a coroutine returned from a `lambda` as awaited by its caller; S03
+  treats `name@slug` values as identifiers.
+- Calibration on six more public backends (paperless-ngx, saleor, wagtail, zulip, sentry, superset).
 - Claude Code plugin packaging (`.claude-plugin/plugin.json`, `marketplace.json`, icon):
   `/plugin marketplace add Mean-Says/db-route-optimizer`.
 - `dbro-scan` Q01 covers MongoDB calls (`count_documents`, `find_one`, `aggregate`, ...).
@@ -21,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dbro-scan` Q01/Q08 no longer treat `while` batch/keyset loops as N+1 (one query per batch).
 - `dbro-scan` S03 skips names and values that only mention a secret (`*_HEADER`, `*_MODEL`,
   `*_COOKIE_NAME`, masks like `'****'`, dotted paths, `{placeholders}`).
+- `dbro-scan` S03 skips values that name something instead of holding a secret: event/enum slugs
+  without digits, setting names, labels, messages with spaces, credential-free URIs, `{{ templates }}`
+  and file names (95 → 2 findings on six large repos).
+- `dbro-scan` honours `# noqa: S105/S106/S107` (S03), `S608` (S01, Q03) and `S113` (C05).
+- `dbro-scan` Q03 ignores docstrings and prose that mention `SELECT *`.
+- `dbro-scan` Q01 ignores `.get()`/`.filter()` on plain variables (a dict named `query`) and query
+  builders inside `Exists(...)`/`Subquery(...)`.
+- `dbro-scan` skips hidden folders (`.semgrep/`, `.github/`) when walking a directory.
 
 - `references/ai-backend-mistakes.md`: 100 backend/database mistakes AI assistants ship, in 10
   groups, each with Detect / Fix / Prove, plus cited evidence (Pearce et al. 2022, Perry et al.

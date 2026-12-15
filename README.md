@@ -5,7 +5,7 @@
 <h3 align="center">Your AI says the endpoint is faster now. This makes it prove it.</h3>
 
 <p align="center">
-A Claude Code skill and a small Python CLI. They find N+1 queries, slow routes and the
+A Claude Code skill, a small Python CLI and query counters for six ORMs. They find N+1 queries, slow routes and the
 100 backend mistakes AI assistants ship most, fix them one at a time, and write the
 before/after number to a log anyone can rerun.
 </p>
@@ -22,6 +22,8 @@ before/after number to a log anyone can rerun.
   <a href="#install"><b>Install</b></a> ·
   <a href="#what-a-session-looks-like">What it does</a> ·
   <a href="#the-numbers">Numbers</a> ·
+  <a href="#five-orms-one-screen">5 ORMs</a> ·
+  <a href="#under-load">Under load</a> ·
   <a href="#tried-on-real-code">Real code</a> ·
   <a href="#the-100-mistakes">100 mistakes</a> ·
   <a href="#lock-it-in-ci">CI guard</a> ·
@@ -144,31 +146,101 @@ python reproduce.py --backend postgres --database-url postgresql://... # any Pos
 make reproduce                                                         # or a container (CONTAINER=podman works)
 ```
 
+## Five ORMs, one screen
+
+The same dashboard in SQLAlchemy, Django, Prisma, TypeORM and ActiveRecord, on the same Postgres
+and seed. Every run, before and after, in every ORM, returned the same JSON (sha256 `6bea1be7…`).
+
+| ORM | Queries before → after | The one change |
+|---|---:|---|
+| SQLAlchemy 2.0 | **221 → 3** | `joinedload` + `selectinload` ×2 |
+| Django 6.1 | **301 → 3** | `select_related` + `prefetch_related` |
+| Prisma 7.10 | **401 → 4** | `include` + `_count` in the same `findMany` |
+| TypeORM 1.1 | **301 → 2** | `relations` on the `find` |
+| ActiveRecord 8.1 | **301 → 5** | `includes(:author, :comments, :tags)` |
+
+Same bug, different counts. SQLAlchemy reuses authors it already loaded (identity map), the others
+ask once per post. Prisma has no lazy loading, so its N+1 is a hand-written query per row. Firing
+that loop with `Promise.all` gets 302 queries in ~14 ms instead of ~60: faster, still N+1, and now
+it holds more pool connections at once. Timings, the reasons for each count and how to run it:
+[`examples/orms/`](examples/orms/). CI reruns the counts and the JSON check on every push.
+
+Every ORM has a counter with the same API and the same failure message:
+
+```python
+from db_route_optimizer.django_querycount import count_queries   # SQLAlchemy: db_route_optimizer.querycount
+```
+```ts
+import { trackPrisma, trackTypeorm, trackKnex } from "dbro-querycount";  // js/
+```
+```ruby
+qc = DbroQuerycount.count { get "/dashboard" }; qc.assert_max(5)  # ruby/dbro_querycount.rb
+```
+
+## Under load
+
+One request at a time hides the worst part. [`concurrency.py`](examples/demo_fastapi/concurrency.py)
+runs the dashboard from N threads against a pool of 10 connections, 200 requests per cell.
+
+| Concurrent requests | N+1 (221 queries) | Eager (3 queries) |
+|---|---|---|
+| 1 | 20 req/s · p95 54–57 ms | 97–112 req/s · p95 16–18 ms |
+| 8 | 30 req/s · p95 298–310 ms | 257–271 req/s · p95 40–47 ms |
+| 32 | 29 req/s · **p95 6.7 s**, of which 6.3 s waiting for a connection | 258–269 req/s · p95 0.67–0.70 s |
+
+Same table with a slow network in between (toxiproxy, **3.5–3.9 ms per query, measured**, roughly a
+database in another zone):
+
+| Concurrent requests | N+1 | Eager |
+|---|---|---|
+| 1 | 1.1 req/s · p50 0.94–0.95 s | 25–29 req/s · p50 35–41 ms |
+| 8 | 15 req/s · p95 0.54–0.55 s | 236–259 req/s · p95 43–47 ms |
+| 32 | 17–22 req/s · **p95 8.6–11.0 s** | 230–260 req/s · p95 0.75–0.83 s |
+
+What it shows: the N+1 version tops out near 30 req/s no matter how many threads you add, because
+each request holds a connection for 221 round trips and the rest queue for the pool. On the slow
+network one request takes almost a second. The eager version pays 3 round trips instead of 221, so at
+8 or 32 concurrent requests its throughput barely moves. Two runs
+on one machine, numbers in `runs/concurrency/`. Python threads share the GIL, so the ceiling is
+partly CPU; a multi-process server moves it, the gap stays.
+
 ## Tried on real code
 
 A demo proves the method. It doesn't prove the scanner is worth running on your code. So `dbro-scan`
-ran on five public Python backends, app code only, tests and migrations excluded:
+ran on eleven public Python backends, app code only (tests, test utilities, migrations and hidden
+folders excluded):
 
 | Project | Commit | Files | Findings | By rule |
 |---|---|---:|---:|---|
-| [full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) | `a79cf1c` | 21 | 0 | none |
-| [healthchecks](https://github.com/healthchecks/healthchecks) | `adabf91` | 229 | 3 | Q01 ×3 |
-| [mealie](https://github.com/mealie-recipes/mealie) | `fc0d676` | 420 | 53 | Q01 21 · A01 16 · S01 6 · C05 4 · E01 4 · … |
-| [netbox](https://github.com/netbox-community/netbox) | `1c24419` | 778 | 71 | Q01 64 · E01 3 · S01 2 · … |
-| [pretix](https://github.com/pretix/pretix) | `2853f8c` | 544 | 128 | Q01 87 · E01 22 · C05 11 · S01 3 · … |
+| [full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) | `a79cf1c` | 22 | 0 | none |
+| [healthchecks](https://github.com/healthchecks/healthchecks) | `adabf91` | 229 | 3 | Q01 3 |
+| [mealie](https://github.com/mealie-recipes/mealie) | `fc0d676` | 420 | 52 | Q01 21 · A01 16 · S01 6 · C05 4 · E01 4 · Q03 1 |
+| [netbox](https://github.com/netbox-community/netbox) | `1c24419` | 777 | 72 | Q01 64 · E01 3 · S01 2 · S03 1 · C05 1 · Q03 1 |
+| [pretix](https://github.com/pretix/pretix) | `2853f8c` | 545 | 125 | Q01 85 · E01 22 · C05 11 · D02 3 · S01 3 · Q08 1 |
+| [paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) | `14fd01c` | 174 | 32 | Q01 21 · D02 5 · E01 3 · S01 2 · C05 1 |
+| [saleor](https://github.com/saleor/saleor) | `7131a97` | 1,144 | 33 | Q01 30 · S01 1 · E01 1 · S03 1 |
+| [wagtail](https://github.com/wagtail/wagtail) | `87cb0ba` | 672 | 21 | Q01 19 · D02 2 |
+| [zulip](https://github.com/zulip/zulip) | `b78dd34` | 812 | 48 | Q01 37 · C05 5 · D02 4 · E01 2 |
+| [sentry](https://github.com/getsentry/sentry) | `23459eb` | 5,088 | 263 | Q01 154 · E01 48 · D02 39 · C05 15 · Q03 4 · S01 3 |
+| [superset](https://github.com/apache/superset) | `55860f1` | 1,408 | 704 | A01 504 · Q01 89 · D02 76 · E01 12 · Q08 9 · S01 8 · … |
 
 What reading the findings taught:
 
 - **C05 (HTTP call without timeout): every hit was real.** A `requests.get(url)` with no timeout holds a
   worker for as long as the other side wants.
-- **S01 (SQL built with formatting): real pattern, low risk here.** In the lines read, the interpolated
-  values were table names and settings, not request input. A bound parameter is still the fix.
-- **Q01 (query in a loop) is a review list, not a verdict.** Many hits are admin commands or loops over
-  a handful of models. The ones that matter loop over a request's rows, and counting queries tells them apart.
-- **The first pass was noisier, and that changed the rules.** It flagged matplotlib's `ax.text()` as SQL,
-  batch `while` loops as N+1, and constants like `CENSOR_TOKEN = '****'` as secrets. Fixing those took the
-  total from 282 to 255 findings. S03 went from 10 to 2, and both are real hardcoded literals. Each
-  fix has a test.
+- **Q01 (query in a loop) is a review list, not a verdict.** In a random sample of 30 hits from the six
+  big repos, 10 were N+1 worth fixing, 15 were a query per item on purpose (chunked batches, admin
+  commands, a loop over three model types) and 5 were wrong. The wrong ones are fixed: a `.get()` on a
+  dict named `query`, and a `.filter()` inside `Exists(...)`, which builds SQL and runs nothing.
+- **S03 (hardcoded secret) was the noisiest rule on big codebases.** On the six new repos it flagged 95
+  lines: event names like `PASSWORD_RESET = "password_reset"`, error messages, template paths, setting
+  names. Now it flags 2: a dev seed password (`DUMMY_STAFF_PASSWORD = "password"`) and one miss
+  (`CONSUMERS_PRIVATE_KEY = "consumers"`).
+- **A line the author already reviewed stays quiet.** `# noqa: S105`, `S608` and `S113` (the same checks
+  in ruff/bandit) silence S03, S01/Q03 and C05. superset uses them a lot.
+- **A01 is informational.** superset still uses `session.query()`; 504 of its 704 findings are that.
+- **The first pass on the first five repos** flagged matplotlib's `ax.text()` as SQL, batch `while`
+  loops as N+1 and `CENSOR_TOKEN = '****'` as a secret. Every false positive above became a test.
 
 This is not a formal precision study. These are counts plus a read of the findings, so rerun them on your own code.
 
@@ -233,7 +305,10 @@ TypeORM, Knex and MongoDB.
 
 | Tool | What it does |
 |---|---|
-| `dbro-querycount` | SQLAlchemy query counter: totals by statement type, the repeated SQL (the N+1 fingerprint), budgets that raise in tests. |
+| `dbro-querycount` | SQLAlchemy query counter: totals by statement type, the repeated SQL (the N+1 fingerprint), budgets that raise in tests. `trace=True` names the line of your code behind each repeat and whether it is a deferred column or a relationship per row; `assert_no_growth` fails when the count follows the data size. |
+| `django_querycount` | The same counter for Django (`connection.execute_wrapper`). |
+| [`js/`](js/) | npm `dbro-querycount`: the same counter for Prisma, TypeORM and Knex, TypeScript types included. |
+| [`ruby/`](ruby/) | `DbroQuerycount.count { }` for ActiveRecord / Rails. |
 | `dbro-bench` | Median, p95, n and warmup for a URL or a command. `--compare` writes % and Nx to the log. Stdlib only. |
 | `dbro-scan` | Static sweep for 13 catalog rules. JSON output, `--fail-on`, `--select/--ignore`, inline `# dbro: ignore[ID]`. Stdlib only. |
 | `dbro-explain` | Dialect-aware EXPLAIN, read-only with a timeout and password redaction. `--suggest-index --verify` on a local copy only. |
@@ -245,16 +320,20 @@ All CLIs take `--lang pt-BR`.
 - **Not an APM.** It does not watch production. Use it on a route you suspect, or to prove a fix.
 - **No `EXPLAIN ANALYZE` on production.** ANALYZE runs the query, so the tool refuses anything that isn't a SELECT.
 - **Small data lies.** 5,000 rows showed no index gain. Measure with data close to production size.
-- **One machine, two runs.** The demo shows the direction, not the speedup you will get.
+- **One machine, two runs.** The demo shows the direction, not the speedup you will get. The load test
+  uses Python threads on one process and a simulated slow network, not a production cluster.
 - **Eager loading has a cost.** `joinedload` on a collection multiplies rows, and `selectinload` sends a big
   `IN (...)`. Fix the loop you measured, not every relationship.
 - **`dbro-scan` is heuristic and Python-only.** It points at lines. Every finding still goes through count, explain and bench.
-- **The bundled tooling is Python-first.** The method and the references cover Django, Prisma,
-  TypeORM/Sequelize/Knex, ActiveRecord and MongoDB, through each stack's own hooks.
+- **Counters for six ORMs, scanner for Python only.** SQLAlchemy, Django, Prisma, TypeORM, Knex and
+  ActiveRecord have counters. Sequelize and MongoDB go through the hooks in the references.
+- **A screen, not your app.** Five ORMs were measured on one demo screen. The counts there are exact;
+  your app's counts depend on your data, as the 221 vs 301 difference shows.
 
 ## What it installs and touches
 
-Markdown the agent reads, and four Python CLIs. No telemetry, no background process.
+Markdown the agent reads, four Python CLIs, and counter libraries you add to your own tests
+(`js/`, `ruby/`, the Django module). No telemetry, no background process.
 `dbro-explain` and `reproduce.py` connect only to the database URL you give them, and `dbro-bench` only
 to the URL or command you pass. Indexes and schema changes go through your migration tool, never
 straight to a live database. See [SECURITY.md](SECURITY.md).

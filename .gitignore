@@ -15,3 +15,7 @@ examples/demo_fastapi/runs/*/run-*.json
 .env
 .env.*
 !.env.example
+node_modules/
+examples/orms/prisma/generated/
+examples/orms/rails/vendor/
+examples/orms/rails/.bundle/

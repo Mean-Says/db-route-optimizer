@@ -1,0 +1,20 @@
+{
+  "name": "dbro-demo-prisma",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "prisma generate",
+    "dashboard": "tsx dashboard.ts"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "dbro-querycount": "file:../../../js",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "prisma": "^7.10.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

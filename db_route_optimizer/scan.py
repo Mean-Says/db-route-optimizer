@@ -57,13 +57,41 @@ _SECRET_NAME = re.compile(r"(passw(or)?d|secret|api[_-]?key|token|private[_-]?ke
 # names that mention "token"/"secret" but hold a name, a path or a setting, not the secret itself
 _NOT_A_SECRET_NAME = re.compile(
     r"(_name|_header|_model|_method|_charset|_dir|_path|_file|_url|_cookie|_type|_field|_prefix|"
-    r"_suffix|_pattern|_regex|_format|_key_name|_env|_var)$|^(censor|module)_|tokeniz",
+    r"_suffix|_pattern|_regex|_format|_key_name|_env|_var|_message|_msg|_error|_kind|_claim|"
+    r"_audience|_issuer|_setting|_subject|_template|_description|_filename|_version|_uri|"
+    r"_resource|_action|_salt|_redis_key)$|^(censor|module|err|invalid|missing)_|tokeniz",
     re.I,
 )
 # values shaped like an identifier, header, dotted path, file path, mask or template
 _NOT_A_SECRET_VALUE = re.compile(
     r"^(/|[\w.-]+\.[A-Z]\w+$|X-[\w-]+$|\*+|.*\{\w*\})"
 )
+# values that name a thing instead of being the secret: event/enum slugs without digits
+# ("password_reset", "api.auth-token.events"), env/setting names ("SLACK_CLIENT_SECRET"),
+# labels ("SecretMultiline"), messages with spaces, URIs without credentials, templates, files
+_IDENTIFIER_VALUE = re.compile(
+    r"^([a-z][a-z0-9]*([_.:@-][a-z0-9]+)+|[A-Z][A-Z0-9_]+|([A-Z][a-z]+)+)$"
+)
+_NAMED_VALUE = re.compile(
+    r"\s|\{\{.*\}\}|^[a-z][\w+.-]*:[^@]*$|\.(html|txt|conf|cfg|json|ya?ml|ini|pem|crt|key)$",
+    re.I,
+)
+# a line the author already reviewed for the same problem with ruff/bandit stays quiet
+_EQUIVALENT_NOQA = {
+    "S03": re.compile(r"#\s*noqa:?[^#\n]*\bS10[5-7]\b"),
+    "S01": re.compile(r"#\s*noqa:?[^#\n]*\bS608\b"),
+    "Q03": re.compile(r"#\s*noqa:?[^#\n]*\bS608\b"),
+    "C05": re.compile(r"#\s*noqa:?[^#\n]*\bS113\b"),
+}
+_SQL_STRING_START = re.compile(r"^\s*\(*\s*(select|with|exists)\b", re.I)
+
+
+def _names_not_holds_secret(v: str) -> bool:
+    if _NAMED_VALUE.search(v):
+        return True
+    return bool(_IDENTIFIER_VALUE.match(v)) and not re.search(r"\d", v)
+
+
 _MONEY_NAME = re.compile(r"(price|amount|total|balance|cost|fee|money|salary|valor|preco|saldo)", re.I)
 _SQL_START = re.compile(r"^\s*(select|insert|update|delete|with)\b", re.I)
 _SQL_ANYWHERE = re.compile(
@@ -147,15 +175,23 @@ class _Visitor(ast.NodeVisitor):
         self.lines = lines
         self.findings: list[Finding] = []
         self.loop_depth = 0
+        self.subquery_depth = 0  # inside Exists(...)/Subquery(...): builds SQL, runs nothing
         self.async_depth = 0
         self._awaited: set[int] = set()
 
     # ---- helpers -----------------------------------------------------------------------
+    def _line(self, node: ast.AST) -> str:
+        start = getattr(node, "lineno", 0)
+        end = getattr(node, "end_lineno", start) or start
+        return "\n".join(self.lines[max(start - 1, 0) : end])
+
     def _add(self, rule: str, node: ast.AST, detail: str = ""):
         line = getattr(node, "lineno", 0)
         src = self.lines[line - 1] if 0 < line <= len(self.lines) else ""
         m = _IGNORE.search(src)
         if m and rule in {r.strip() for r in m.group(1).split(",")}:
+            return
+        if rule in _EQUIVALENT_NOQA and _EQUIVALENT_NOQA[rule].search(self._line(node)):
             return
         sev, msg = RULES[rule]
         self.findings.append(
@@ -205,6 +241,12 @@ class _Visitor(ast.NodeVisitor):
 
     visit_ListComp = visit_SetComp = visit_GeneratorExp = visit_DictComp = _visit_comp
 
+    def visit_Lambda(self, node: ast.Lambda):
+        # `lambda x: Op(x).execute()` hands the coroutine to the caller, which awaits it
+        if isinstance(node.body, ast.Call):
+            self._awaited.add(id(node.body))
+        self.generic_visit(node)
+
     def visit_AsyncFunctionDef(self, node):
         self.async_depth += 1
         saved = self.loop_depth
@@ -236,7 +278,12 @@ class _Visitor(ast.NodeVisitor):
                 self._add("Q01", node, f".{name}() in a loop")
             elif name in _DB_CALLS_MONGO and receiver:
                 self._add("Q01", node, f".{name}() in a loop")
-            elif name in _DB_CALLS_ON_MANAGER and any(r in ("objects", "query") for r in receiver):
+            elif (
+                name in _DB_CALLS_ON_MANAGER
+                and not self.subquery_depth
+                # Model.objects / session.query, not a dict or variable named `query`/`objects`
+                and any(r in ("objects", "query") for r in receiver[1:])
+            ):
                 self._add("Q01", node, f".{name}() on a manager/query in a loop")
 
         # Q08: commit in a loop
@@ -295,7 +342,10 @@ class _Visitor(ast.NodeVisitor):
             self._add("A01", node)
 
         # D01: Float money columns, e.g. price = Column(Float) / mapped_column(Float)
+        lazy = name in ("Exists", "Subquery", "OuterRef")
+        self.subquery_depth += lazy
         self.generic_visit(node)
+        self.subquery_depth -= lazy
 
     # ---- rules on assignments ------------------------------------------------------------
     def _targets_names(self, targets) -> list[str]:
@@ -316,7 +366,12 @@ class _Visitor(ast.NodeVisitor):
                 n for n in names if _SECRET_NAME.search(n) and not _NOT_A_SECRET_NAME.search(n)
             ]
             v = value.value
-            if secret_names and len(v) >= 8 and not _NOT_A_SECRET_VALUE.match(v):
+            if (
+                secret_names
+                and len(v) >= 8
+                and not _NOT_A_SECRET_VALUE.match(v)
+                and not _names_not_holds_secret(v)
+            ):
                 if not v.startswith(("${", "<", "changeme", "your-")):
                     self._add("S03", node, ", ".join(names))
         # D01: Float for money
@@ -338,8 +393,19 @@ class _Visitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     # ---- rules on literals and handlers --------------------------------------------------
+    def visit_Expr(self, node: ast.Expr):
+        # a bare string statement is a docstring or a comment, not a query
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            return
+        self.generic_visit(node)
+
     def visit_Constant(self, node: ast.Constant):
-        if isinstance(node.value, str) and re.search(r"\bselect\s+\*\s+from\b", node.value, re.I):
+        v = node.value
+        if (
+            isinstance(v, str)
+            and _SQL_STRING_START.match(v)
+            and re.search(r"\bselect\s+\*\s+from\b", v, re.I)
+        ):
             self._add("Q03", node)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler):
@@ -374,7 +440,8 @@ def iter_python_files(paths: list[str]):
             yield path
         elif path.is_dir():
             for f in sorted(path.rglob("*.py")):
-                if not any(part in skip for part in f.parts):
+                rel = f.relative_to(path).parts
+                if not any(part in skip or part.startswith(".") for part in rel):
                     yield f
 
 

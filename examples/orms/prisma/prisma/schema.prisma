@@ -1,0 +1,57 @@
+// The tables created by examples/demo_fastapi/seed.py, mapped to Prisma models.
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id    Int    @id
+  name  String @db.VarChar(120)
+  posts Post[]
+
+  @@map("users")
+}
+
+model Post {
+  id       Int       @id
+  userId   Int       @map("user_id")
+  title    String    @db.VarChar(200)
+  author   User      @relation(fields: [userId], references: [id])
+  comments Comment[]
+  tags     PostTag[]
+
+  @@index([userId], map: "ix_posts_user_id")
+  @@map("posts")
+}
+
+model Comment {
+  id     Int    @id
+  postId Int    @map("post_id")
+  body   String @db.VarChar(200)
+  post   Post   @relation(fields: [postId], references: [id])
+
+  @@index([postId], map: "ix_comments_post_id")
+  @@map("comments")
+}
+
+model Tag {
+  id    Int       @id
+  name  String    @db.VarChar(64)
+  posts PostTag[]
+
+  @@map("tags")
+}
+
+model PostTag {
+  postId Int  @map("post_id")
+  tagId  Int  @map("tag_id")
+  post   Post @relation(fields: [postId], references: [id])
+  tag    Tag  @relation(fields: [tagId], references: [id])
+
+  @@id([postId, tagId])
+  @@map("post_tags")
+}

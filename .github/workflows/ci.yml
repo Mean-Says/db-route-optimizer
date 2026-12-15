@@ -68,3 +68,70 @@ jobs:
 
       - name: Pytest (incl. SQLite suite)
         run: pytest tests/ -v
+
+  js:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install
+      - run: npm test
+
+  ruby:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ruby
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+          working-directory: ruby
+      - run: bundle exec ruby test_dbro_querycount.rb
+
+  orms:
+    # Same screen in Django, Prisma and TypeORM on Postgres: query counts and JSON must match.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dbro
+          POSTGRES_PASSWORD: dbro
+          POSTGRES_DB: dbro
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dbro -d dbro"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PG_URL: postgresql://dbro:dbro@localhost:5432/dbro
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -e '.[dev]'
+      - name: Seed
+        run: python examples/demo_fastapi/seed.py --database-url postgresql+psycopg://dbro:dbro@localhost:5432/dbro --quiet
+      - name: Run each ORM (fewer timing samples, counts are what we check)
+        run: |
+          cd js && npm install && npm run build && cd ..
+          python examples/orms/sqlalchemy_dashboard.py --database-url postgresql+psycopg://dbro:dbro@localhost:5432/dbro --n 3 --warmup 1 > sqlalchemy.json
+          python examples/orms/django/dashboard.py --database-url "$PG_URL" --n 3 --warmup 1 > django.json
+          (cd examples/orms/prisma && npm install && npx prisma generate && DATABASE_URL="$PG_URL" npx tsx dashboard.ts) > prisma.json
+          (cd examples/orms/typeorm && npm install && DATABASE_URL="$PG_URL" npx tsx dashboard.ts) > typeorm.json
+      - name: Check counts and identical JSON
+        run: python examples/orms/check_results.py sqlalchemy.json django.json prisma.json typeorm.json

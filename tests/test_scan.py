@@ -30,6 +30,8 @@ def rules(src: str) -> list[str]:
         ('API_KEY = "sk-live-1234567890abcdef"\n', "S03"),
         ('DB_PASSWORD = "supersecretpassword"\n', "S03"),
         ('SECRET_KEY = "django-insecure-8f2k1m9x"\n', "S03"),
+        ('WEBHOOK_SECRET = "b3002c3e321d4b7880360d397db2ccfd"\n', "S03"),
+        ('DATABASE_PASSWORD = "postgres://app:hunter22@db/app"\n', "S03"),
         # C03
         ("async def h():\n    time.sleep(1)\n", "C03"),
         ("async def h():\n    requests.get('http://x', timeout=2)\n", "C03"),
@@ -98,6 +100,32 @@ def test_rule_fires(src, expected):
         ),
         # names and settings that only mention "token"/"secret"
         "CENSOR_TOKEN = '********'\n",
+        # S03 false positives seen in saleor, sentry, superset, zulip and wagtail
+        'PASSWORD_RESET_LINK_SENT = "password_reset_link_sent"\n',
+        'API_AUTH_TOKEN_EVENTS = "api.auth-token.events"\n',
+        'LAUNCHPAD_RPC_SHARED_SECRET_SETTING = "LAUNCHPAD_RPC_SHARED_SECRET"\n',
+        'client_secret_setting = "SUPABASE_FOR_SEER_CLIENT_SECRET"\n',
+        'SECRET_MULTILINE = "SecretMultiline"\n',
+        'INVALID_TOKEN = "Invalid or expired token."\n',
+        'CLIENT_SECRET_JWT = "urn:sentry:params:oauth:grant-type:jwt-bearer"\n',
+        'AWS_WORKLOAD_TOKEN_AUDIENCE = "sts.amazonaws.com"\n',
+        'SET_STAFF_PASSWORD_DEFAULT_TEMPLATE = "set_password.html"\n',
+        'SECRET_KEY = "{{ secret_key }}"\n',
+        'USER_UPLOADS_ACCESS_TOKEN_SALT = "user_uploads_"\n',
+        'SMTP_PASSWORD = "superset"  # noqa: S105\n',
+        'ELECTION_PASSWORD_VOTER_LOGIN = "election@password-voter-login"\n',
+        # Q03/S01/C05 the author already reviewed, docstrings and prose that mention SQL
+        'def f():\n    """Rewrites SELECT * FROM t into a subquery."""\n',
+        'hint = "Add a LIMIT clause (e.g., SELECT * FROM table LIMIT 100)"\n',
+        'q = f"SELECT * FROM {t} LIMIT 0"  # noqa: S608\n',
+        'cur.execute(f"DESCRIBE {name}")  # noqa: S608\n',
+        'r = requests.get(url)  # noqa: S113\n',
+        # C03: a lambda returning the coroutine to a caller that awaits it (discord/access)
+        'async def f(db):\n    await withdraw(db, lambda p: Reject(p).execute())\n',
+        # Q01 false positives seen in sentry, superset, saleor and wagtail
+        'for query in queries:\n    if query.get("aggregates"):\n        pass\n',
+        'objects = M.objects.in_bulk(ids)\nfor i in ids:\n    obj = objects.get(i)\n',
+        'for m in models:\n    qs = qs.exclude(Exists(m.objects.filter(value_id=OuterRef("pk"))))\n',
         "SECRET_HEADER: str = 'X-App-Proxy-Secret'\n",
         "ACCESS_TOKEN_MODEL = 'api.OAuthAccessToken'\n",
         "TOKEN_COOKIE_NAME = 'app.oidc_id_token'\n",
@@ -137,3 +165,12 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert main([str(tmp_path), "--ignore", "S01"]) == 0
     out = capsys.readouterr().out
     assert "S01" in out
+
+
+def test_walk_skips_hidden_dirs(tmp_path):
+    from db_route_optimizer.scan import iter_python_files
+
+    (tmp_path / ".semgrep").mkdir()
+    (tmp_path / ".semgrep" / "rule_fixture.py").write_text("requests.get('https://x')\n")
+    (tmp_path / "app.py").write_text("x = 1\n")
+    assert [p.name for p in iter_python_files([str(tmp_path)])] == ["app.py"]
